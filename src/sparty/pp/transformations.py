@@ -4,7 +4,7 @@ import geopandas as gpd
 from shapely import affinity
 from shapely.geometry.base import BaseGeometry
 from spatialdata.transformations import Identity, Scale, Sequence
-
+import shapely
 
 # ---------------------------------------------------------------------
 # Resolve which transformation to apply (independent of the object type)

@@ -4,8 +4,14 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 from spatialdata import SpatialData
+import warnings
 
-from ._constants import SUPPORTED_TECHNOLOGIES
+from ._constants import (
+    SUPPORTED_TECHNOLOGIES, 
+    COMPARTMENTS, 
+    Compartment,
+)
+
 
 # ---------------------------------------------------------------------------
 # Generic type validation (used internally by the domain-specific
@@ -294,6 +300,13 @@ def _assert_one_of(value: Any, name: str, allowed: Sequence[Any]) -> None:
 
 
 
+def _check_compartment(compartment: str) -> None:
+    if compartment not in COMPARTMENTS:
+        raise ValueError(
+            f"`compartment` must be one of {COMPARTMENTS}, got {compartment!r}."
+        )
+
+
 # ---------------------------------------------------------------------------
 # Groups / conditions resolution (e.g. for pseudobulk-style analyses)
 # ---------------------------------------------------------------------------
@@ -345,4 +358,30 @@ def _resolve_groups(
             f"Available: {sorted(available)}."
         )
     return groups
+
  
+
+ 
+def _normalize_sdatas(
+    sdatas: SpatialData | dict[str, SpatialData],
+    default_key: str = "unique",
+) -> dict[str, SpatialData]:
+    """Normalize input to dict[str, SpatialData], Sparty's standard convention.
+ 
+    A single SpatialData is automatically wrapped under the `default_key` key.
+    """
+    if isinstance(sdatas, list):
+       raise TypeError(
+           "'sdatas' must be a SpatialData or dict[str, SpatialData], not a list. "
+           "Build a dict mapping sample name to SpatialData, e.g. {name: sdata}."
+       )
+    if isinstance(sdatas, SpatialData):
+        print(f"Single SpatialData provided: wrapping as {{'{default_key}': sdata}}")
+        return {default_key: sdatas}
+    if not isinstance(sdatas, dict):
+        raise TypeError(
+            f"'sdatas' must be a SpatialData or dict[str, SpatialData], got {type(sdatas)}."
+        )
+    _assert_dict_of_spatialdata(sdatas)
+    return sdatas
+

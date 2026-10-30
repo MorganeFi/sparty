@@ -8,9 +8,12 @@ from .basic import (
 )
 
 from .compartments import (
-    compute_gene_compartment_percentages,
-    compute_stat_in_cells,
-    compute_unassigned_transcripts_stats,
+    compute_compartment_stats,
+    summarize_compartment_stats,
+    rank_compartment_genes,
+
+    compute_stat_in_cells, ## REMOVE ??
+    compute_unassigned_transcripts_stats, ## REMOVE ??
 )
 
 __all__ = [
@@ -20,8 +23,11 @@ __all__ = [
     # "scvi_annotate",
     "sync_shape",
     "prepro_qc_scanpy",
-    # "run_scanpy",
-    "compute_gene_compartment_percentages",
-    "compute_stat_in_cells",
-    "compute_unassigned_transcripts_stats",
+    
+    "compute_compartment_stats",
+    "summarize_compartment_stats",
+    "rank_compartment_genes",
+
+    "compute_stat_in_cells", ## REMOVE ??
+    "compute_unassigned_transcripts_stats", ## REMOVE ??
 ]

@@ -3,26 +3,27 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import spatialdata as sd
-from shapely import LineString, Point, get_coordinates, Polygon
-from spatialdata import SpatialData
+# from shapely import LineString, Point, get_coordinates, Polygon
 import shapely
 from functools import partial
 from multiprocessing import Pool, cpu_count
 from tqdm import tqdm
-
+ 
 from ..pp.transcripts import subset_transcripts
 from ..pp.transformations import compute_bounds_gpd
+from .._constants import Compartment 
 
-
+ 
 def _prepare_geodataframe(
     data,
     key,
     coordinates,
     genes=None,
     cells=None,
-    cell_id_col="cell_id",
-    techno="Xenium",
-    only_in_cell=False,
+    cell_id_col: str = "cell_id",
+    technology: str = "Xenium",
+    compartment: Compartment = "all",
+    # only_in_cell=False,
     transform=False,
     scale=False,
 ):
@@ -34,7 +35,7 @@ def _prepare_geodataframe(
       délègue à `spt.pp.transcripts.subset_transcripts`, qui gère déjà le
       dask -> geopandas, le transform + scale des coordonnées (important
       pour Xenium/Merscope), le filtre qualité, le filtre par gène
-      (`genes`) et le filtre "assigné à une cellule" (`only_in_cell`).
+      (`genes`) et le filtre "assigné à une cellule" (`compartment`).
       `cells` est appliqué en plus, après coup, sur `cell_id_col` si la
       colonne existe (utile pour ne garder que les transcripts d'une
       sous-population de cellules).
@@ -52,8 +53,9 @@ def _prepare_geodataframe(
             data,
             genes=genes,
             transcript_key=key,
-            techno=techno,
-            only_in_cell=only_in_cell,
+            technology=technology,
+            compartment=compartment,
+            # only_in_cell=only_in_cell,
             transform=transform,
             scale=scale,
             return_gpd=True,
@@ -237,8 +239,9 @@ def compute_distances_to_axis(
     genes: list | None = None,          # filtre gènes (transcripts uniquement)
     cells: list | None = None,          # filtre cellules (shapes ET transcripts)
     cell_id_col: str = "cell_id",       # colonne utilisée pour filtrer `cells`
-    techno: str = "Xenium",             # "Xenium" | "Merscope" (transcripts uniquement)
-    only_in_cell: bool = False,         # transcripts assignés à une cellule uniquement
+    technology: str = "Xenium",             # "Xenium" | "Merscope" (transcripts uniquement)
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,      
     transform: bool = False,
     scale: bool = False,
     nb_interval: int = 10,
@@ -284,12 +287,12 @@ def compute_distances_to_axis(
         Restreint aux cellules listées. Pour les shapes (cell_boundaries),
         filtre sur `cell_id_col` si la colonne existe, sinon sur l'index.
         Pour les transcripts, filtre sur `cell_id_col` si la colonne existe
-        (utile combiné à `only_in_cell=True`).
+        (utile combiné à `compartment=cell`).
     cell_id_col : str
         Nom de la colonne d'identifiant de cellule utilisée par `cells`.
-    techno : {'Xenium', 'Merscope'}
+    technology : {'Xenium', 'Merscope'}
         Technologie, transmise à `subset_transcripts` (transcripts uniquement).
-    only_in_cell : bool
+    compartment : bool
         Si True, ne garde que les transcripts assignés à une cellule
         (transcripts uniquement — transmis à `subset_transcripts`).
     norm_scope : {'global', 'local'}
@@ -333,7 +336,7 @@ def compute_distances_to_axis(
     gdf, is_points = _prepare_geodataframe(
         data, key, coordinates,
         genes=genes, cells=cells, cell_id_col=cell_id_col,
-        techno=techno, only_in_cell=only_in_cell,
+        technology=technology, compartment=compartment, #only_in_cell=only_in_cell,
         transform=False, scale=False,
     )
     # gdf, is_points = _extract_geodataframe(data, key, coordinates)
@@ -416,6 +419,170 @@ def compute_distances_to_axis(
     return gdf if return_df else None
 
 
+# ----------------------------------------------------------------------
+# CENTROID — distance au centroid global (sans centerline)
+# ----------------------------------------------------------------------
+ 
+def _centroid_chunk_worker(pts_chunk, centroid):
+    return shapely.distance(pts_chunk, centroid)
+ 
+ 
+def _compute_distance_centroid(dist_geom, centroid,
+                                chunk_size=200_000, n_jobs=1, show_progress=True):
+    pts_arr = np.asarray(dist_geom)
+ 
+    dist = _chunked_map(
+        _centroid_chunk_worker, [pts_arr], chunk_size, n_jobs, show_progress, "centroid",
+        centroid=centroid,
+    )
+ 
+    out = pd.DataFrame(index=dist_geom.index)
+    out["distance_centroid"] = dist
+    return out
+ 
+ 
+def compute_distance_to_centroid(
+    data,
+    polygon: shapely.Polygon | None = None,  # si fourni, son centroid sert de référence
+    key: str = "cell_boundaries",             # shape_key OU transcript/points key
+    distance_type: str = "centroid",          # "centroid" | "cell" (ignoré si points)
+    coordinates: list = ["x", "y"],
+    genes: list | None = None,                # filtre gènes (transcripts uniquement)
+    cells: list | None = None,                # filtre cellules (shapes ET transcripts)
+    cell_id_col: str = "cell_id",             # colonne utilisée pour filtrer `cells`
+    technology: str = "Xenium",                   # "Xenium" | "Merscope" (transcripts uniquement)
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,             
+    transform: bool = False,
+    scale: bool = False,
+    norm_scope: str = "minmax",               # "minmax" | "robust"
+    quantile_clip: tuple = (0.01, 0.99),      # percentiles pour la normalisation "robust"
+    round_val: int = 3,
+    n_jobs: int = 1,
+    chunk_size: int = 200_000,
+    show_progress: bool = True,
+    return_df: bool = False,
+):
+    """
+    Calcule la distance de chaque cellule (ou transcript) au centroid global
+    du `key` fourni (shapes, ex: 'cell_boundaries', ou points, ex:
+    'transcripts'), puis la normalise entre 0 et 1. Même logique que
+    `compute_distances_to_axis`, mais sans centerline : la référence est un
+    unique centroid global au lieu d'une ligne.
+ 
+    Le centroid de référence est :
+    - celui du `polygon` fourni si présent (ex: contour de coupe/région),
+    - sinon le centroid du MultiPoint formé par les centroids de toutes les
+      cellules (ou de tous les points, si `key` pointe vers des transcripts)
+      de `data` -- équivalent à `MultiPoint(points).centroid` sur les
+      x_centroid/y_centroid du sample.
+ 
+    Parameters
+    ----------
+    data : sd.SpatialData | pd.DataFrame | gpd.GeoDataFrame | dd.DataFrame
+        Si SpatialData, `key` désigne l'élément à utiliser (shapes ou points).
+    polygon : shapely.Polygon, optionnel
+        Si fourni, son centroid remplace le centroid global calculé à partir
+        des données.
+    key : str
+        Nom de l'élément dans le sdata (shape_key ou transcript_key).
+    distance_type : {'centroid', 'cell'}
+        Ignoré pour les tables de points (toujours 'point' dans ce cas).
+        'centroid' : distance mesurée depuis le centroid du polygone.
+        'cell' : distance mesurée depuis le polygone entier.
+        Dans les deux cas, la référence globale reste calculée à partir des
+        centroids (comme pour `compute_distances_to_axis`/across).
+    coordinates : list
+        Noms des colonnes x/y si la donnée n'est pas déjà un GeoDataFrame.
+    genes : list, optionnel
+        Restreint aux transcripts de ces gènes. Ignoré pour les shapes.
+    cells : list, optionnel
+        Restreint aux cellules listées (sur `cell_id_col` si présente, sinon
+        sur l'index pour les shapes).
+    cell_id_col : str
+        Nom de la colonne d'identifiant de cellule utilisée par `cells`.
+    technology : {'Xenium', 'Merscope'}
+        Technologie, transmise à `subset_transcripts` (transcripts uniquement).
+    compartment : all, cell, outside
+        Si cell, ne garde que les transcripts assignés à une cellule.
+    norm_scope : {'minmax', 'robust'}
+        'minmax' (défaut) : normalisation min-max classique, comme dans le
+            snippet d'origine ((d - d.min()) / (d.max() - d.min())).
+        'robust' : normalisation par percentiles `quantile_clip`, plus
+            robuste aux outliers (mêmes clip que dans `dst_across_norm`).
+    quantile_clip : tuple(float, float)
+        Percentiles bas/haut utilisés si `norm_scope='robust'`.
+    round_val : int
+        Arrondi de `dst_centroid_norm`.
+    n_jobs : int
+        1 = séquentiel (mais chunké si besoin). >1 = multiprocessing.Pool,
+        automatiquement plafonné à cpu_count().
+    chunk_size : int
+        Taille des chunks pour le calcul de distance.
+    return_df : bool
+        Si True, retourne le GeoDataFrame avec les colonnes calculées.
+ 
+    Returns
+    -------
+    gpd.GeoDataFrame ou None (selon return_df)
+    """
+    if distance_type not in ("centroid", "cell"):
+        raise ValueError("distance_type must be 'centroid' or 'cell'")
+    if norm_scope not in ("minmax", "robust"):
+        raise ValueError("norm_scope must be 'minmax' or 'robust'")
+ 
+    n_jobs = _clamp_n_jobs(n_jobs)
+ 
+    gdf, is_points = _prepare_geodataframe(
+        data, key, coordinates,
+        genes=genes, cells=cells, cell_id_col=cell_id_col,
+        technology=technology, compartment=compartment, #only_in_cell=only_in_cell,
+        transform=False, scale=False,
+    )
+ 
+    if is_points:
+        dist_geom = gdf.geometry
+        anchor_geom = gdf.geometry
+    else:
+        dist_geom = gdf.geometry.centroid if distance_type == "centroid" else gdf.geometry
+        anchor_geom = gdf.geometry.centroid
+ 
+    centroid = polygon.centroid if polygon is not None else shapely.MultiPoint(
+        np.asarray(anchor_geom)
+    ).centroid
+ 
+    dist_df = _compute_distance_centroid(
+        dist_geom, centroid,
+        chunk_size=chunk_size, n_jobs=n_jobs, show_progress=show_progress,
+    )
+    gdf[dist_df.columns] = dist_df
+    new_cols = list(dist_df.columns)
+ 
+    d = gdf["distance_centroid"]
+    if norm_scope == "minmax":
+        gdf["dst_centroid_norm"] = ((d - d.min()) / (d.max() - d.min())).round(round_val)
+    else:
+        lo, hi = quantile_clip
+        q_lo, q_hi = d.quantile([lo, hi])
+        spread = q_hi - q_lo
+        if spread == 0 or np.isnan(spread):
+            gdf["dst_centroid_norm"] = 0.5
+        else:
+            gdf["dst_centroid_norm"] = ((d - q_lo) / spread).clip(0, 1).round(round_val)
+    new_cols.append("dst_centroid_norm")
+ 
+    if transform:
+        transformation = sd.transformations.get_transformation(data[key])
+        gdf["geometry"] = compute_bounds_gpd(
+            shape=gdf,
+            transfo=transformation, scale=scale
+        )
+ 
+    _write_back(data, key, gdf, new_cols)
+ 
+    return gdf if return_df else None
+ 
+ 
 
 # def _extract_geodataframe(data, key, coordinates):
 #     """

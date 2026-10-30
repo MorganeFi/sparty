@@ -5,19 +5,19 @@ from .alpha_shape import (
 from .basic import (
     add_shapes_from_hdf5,
     add_to_points,
-    # add_to_shapes,
     get_sdata_polygon,
     pseudobulk,
     sdata_querybox,
     sdata_rotate,
 )
 
-from .pseudobulk import (
+from ._pseudobulk import (
     pseudobulk_V2,
 )
 
 from .shapes import (
     add_to_shapes,
+    shape_to_anndata,
     # shapes_of_cell_type,
     add_metadata_to_shape,
     shape_to_pseudobulk,
@@ -29,6 +29,7 @@ from.spatial_trends import (
     orthogonalDistance,
     df_for_genes,
     fromAxisMedialToDf,
+    compute_distance_to_centroid,
 )
 
 from .subcellular import (
@@ -72,4 +73,6 @@ __all__ = [
     "pseudobulk_V2",
     "align_centerlines_by_axis",
     "compute_distances_to_axis",
+    "shape_to_anndata",
+    "compute_distance_to_centroid",
 ]

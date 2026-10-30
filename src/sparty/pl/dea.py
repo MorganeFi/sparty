@@ -2,11 +2,8 @@ import numpy as np
 import pandas as pd
 import scanpy as sc
 import seaborn as sns
-# import spatialdata as sd
 import anndata as ad
 import matplotlib.pyplot as plt
-# from spatialdata import SpatialData
-# import spatialdata_plot
 import adjustText as at
 from matplotlib.transforms import Bbox
 import decoupler as dc 
@@ -17,6 +14,9 @@ import warnings
 from matplotlib.backends.backend_pdf import PdfPages
 import glasbey
 
+# import spatialdata as sd
+# from spatialdata import SpatialData
+# import spatialdata_plot
 from .._config import FilterThresholds
 from .._constants import (
     BASE_MEAN_COLUMN,
@@ -211,6 +211,9 @@ def barplotDE(
                 plt.text(i, -row["value"] , str(row["value"]), ha='center', va='top', fontsize=10)
             
         # Customize plot
+        ymax = max(up_df["value"].max(), down_df["value"].max(), 1)
+        plt.ylim(-ymax * 1.15, ymax * 1.15)
+
         plt.axhline(0, color="grey", linestyle="--")
         plt.xticks(rotation=xticks_rotation, fontsize=12) # ha='center',
         plt.xlabel("Cell types")
@@ -564,7 +567,7 @@ def _plot_heatmap(
         row_dendrogram_kws=row_dendrogram_kws,
         verbose=0,
         legend_hpad=2,
-        legend_vpad=25, # 10??
+        legend_vpad=5,   # default , 25, # 10?? ou même moins si tu veux vraiment coller en haut
         cmap=cmap,  
         plot =False,
         plot_legend=False,
@@ -754,6 +757,8 @@ def heatmap_DE(
     method: str = 'ward', # average
     metric: str = 'euclidean', #correlation
     figsize: tuple = (20, 10),
+    row_height: float = 0.3,
+    min_figheight: float = 4.0,
     save: str | None = None,
     global_pdf: bool = True,
     dpi: int = 300,
@@ -772,7 +777,7 @@ def heatmap_DE(
 
     if colors is None:
         colors = _get_colors(adata, condition, replicate)
-    print(colors)
+  
     df_sig = filter_de_genes(
         df,
         query=query,
@@ -795,14 +800,29 @@ def heatmap_DE(
         else:
             genes_sig = sub_sig["gene"].unique()
 
-        if len(genes_sig) < 2:
+        # if len(genes_sig) < 2:
+        #     continue
+        if len(genes_sig) == 0:
+            warnings.warn(f"{cell}: 0 genes DE found. Skipping.", stacklevel=2)
             continue
-    
+
+        single_gene = len(genes_sig) == 1
+        if single_gene:
+            warnings.warn(
+                f"{cell}: only 1 gene DE found ({genes_sig[0]!r}). "
+                "Plotting heatmap without row clustering.",
+                stacklevel=2,
+            )
         print(f"{cell} -> {len(genes_sig)} genes DE")
 
         column_ct = mtx.columns.str.contains(f'{join_by}{cell}{join_by}', regex=False)
-        # adata_tmp = ad.AnnData(np.asarray(mtx.loc[:, column_ct].T, dtype=np.float32))
-        adata_tmp = ad.AnnData(mtx.loc[:, column_ct].T.copy())
+        df_mtx = mtx.loc[:, column_ct].T
+        adata_tmp = ad.AnnData(
+            X=np.array(df_mtx.values, dtype=np.float32, copy=True),
+            obs=pd.DataFrame(index=df_mtx.index),
+            var=pd.DataFrame(index=df_mtx.columns),
+        )
+        # adata_tmp = ad.AnnData(mtx.loc[:, column_ct].T.copy()) # don't work anymore 
         adata_tmp.obs[col_to_add] =  adata_tmp.obs.index.str.split(join_by, regex=False).tolist() 
   
         for col in colors:
@@ -819,7 +839,11 @@ def heatmap_DE(
             adata_hm, replicate, condition, colors, paired
         )
 
-        fig = plt.figure(figsize=figsize)
+        # fig = plt.figure(figsize=figsize)
+        n_genes = len(genes_sig)
+        fig_height = float(np.clip(n_genes * row_height + 1, min_figheight, figsize[1])) # 1 ou 3
+        fig = plt.figure(figsize=(figsize[0], fig_height))
+
         show_both = not only_heatmap and not only_volcano
         # gs = gridspec.GridSpec(1, 1 + show_both, wspace=0.5) #, width_ratios=[1, 1])
         if show_both:
@@ -857,6 +881,7 @@ def heatmap_DE(
                 Z = linkage(df_plot.values, method=method, metric=metric)    
             else:
                 Z = None
+
             ax = fig.add_subplot(gs[i])
             cluster = _plot_heatmap(
                 df_plot, df_colors, colors,
@@ -865,6 +890,8 @@ def heatmap_DE(
                 linkage=Z,
                 col_cluster=col_cluster,
                 col_dendrogram=col_dendrogram,
+                row_cluster=not single_gene,
+                row_dendrogram=not single_gene,
             )
             cluster.plot(ax=ax, subplot_spec=gs[i])
             cluster.plot_legends(ax=ax)

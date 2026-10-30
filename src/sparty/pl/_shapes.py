@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.patches as mpatches
 
+
 def spatial_distance(
     dfs: dict,
     column: str,
@@ -23,13 +24,15 @@ def spatial_distance(
     save: str | None = None,
     dpi: int = 300,
     alpha: float = 0.8,
+    max_cells: int | None = None,
+    random_state: int | None = None,
     **plot_kwargs,
 ):
     """
     Plot a given column of (Geo)DataFrames stored in a dictionary, using the
     centroid of each geometry as a scatter point (works for both Point and
     Polygon geometries). Supports both numeric and categorical columns.
-
+ 
     Parameters
     ----------
     dfs : dict
@@ -64,9 +67,17 @@ def spatial_distance(
         Resolution for saving (ignored if save=None).
     alpha : float
         Point transparency, useful for dense scatter clouds.
+    max_cells : int, optional
+        Maximum number of cells to plot per sample. If a sample's dataframe
+        has more rows than `max_cells`, a random subset of `max_cells` rows
+        is drawn for plotting (does not affect vmin/vmax or category
+        computation, which still use the full data). None = no subsampling.
+    random_state : int, optional
+        Seed used for the random subsampling when `max_cells` is set, for
+        reproducibility.
     **plot_kwargs
         Extra keyword arguments forwarded to ax.scatter (e.g. edgecolors, linewidths).
-
+ 
     Returns
     -------
     fig or None

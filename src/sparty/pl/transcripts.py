@@ -1,10 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import shapely
-import geopandas as gpd
-import spatialdata as sd
+# import geopandas as gpd
+from spatialdata import SpatialData
 import re
-from spatialdata.transformations import get_transformation #, Identity, Sequence
+# from spatialdata.transformations import get_transformation #, Identity, Sequence
 from matplotlib import gridspec
 import matplotlib.colors as mcolors
 import math
@@ -13,38 +13,22 @@ import math
 
 from ..pp.density import density_count_genes, _count_dens, compute_coloc  
 from ..pp.transcripts import subset_transcripts
-
+from .._constants import Compartment 
 from .._validation import (
     _assert_dict_of_spatialdata,
     _assert_table_in_sdata,
     _assert_element_in_sdata,
     _assert_gene_in_panel,
+    _normalize_sdatas,
 )
-
-
-def _normalize_sdatas(
-    sdatas: sd.SpatialData | dict[str, sd.SpatialData],
-    default_key: str = "unique",
-) -> dict[str, sd.SpatialData]:
-    """Normalize input to dict[str, SpatialData], Sparty's standard convention.
- 
-    A single SpatialData is automatically wrapped under the `default_key` key.
-    """
-    if isinstance(sdatas, sd.SpatialData):
-        print(f"Single SpatialData provided: wrapping as {{'{default_key}': sdata}}")
-        return {default_key: sdatas}
-    if not isinstance(sdatas, dict):
-        raise TypeError(
-            f"'sdatas' must be a SpatialData or dict[str, SpatialData], got {type(sdatas)}."
-        )
-    return sdatas
 
 def _resolve_colorbar(
     colorbar: str | None,
     genes: list | str | None,
     isoform: str | None,
     by_codeword: bool,
-    only_outside: bool,
+    compartment: Compartment,
+    # only_outside: bool,
 ) -> str:
     """Resolve the colorbar mode ('rows' or 'global') and print the reason."""
     if colorbar is not None:
@@ -60,7 +44,7 @@ def _resolve_colorbar(
     elif genes:
         colorbar = "rows"
         print("Gene plotting: setting colorbar to 'rows'.")
-    elif only_outside:
+    elif compartment == "outside":
         colorbar = "rows"
         print("Unassigned RNA plotting: setting colorbar to 'rows'.")
     else:
@@ -149,7 +133,7 @@ def _plot_density_grid(
 
     
 def density(
-    sdatas: sd.SpatialData | list[sd.SpatialData], 
+    sdatas: SpatialData | dict[str, SpatialData], 
     genes: list | str | None,
     isoform: str = None,
     sample_list: list = None,
@@ -164,9 +148,10 @@ def density(
     smooth: float = 1.0,
     pct_max: int = 99,
     box_bounds: dict | list | tuple = None,
-    only_in_cell: bool = False, 
-    only_outside: bool = False,
-    techno: str = "Xenium", # 'Xenium' or 'Merscope'
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False, 
+    # only_outside: bool = False,
+    technology: str = "Xenium", # 'Xenium' or 'Merscope'
     clip_outside: bool = False,
     colorbar: str = None, # "indiv", "rows", "global"
     by_codeword: bool = False,
@@ -236,6 +221,9 @@ def density(
     if sample_list is None:
         sample_list = list(sdatas.keys())
 
+    if isinstance(genes, str):
+      genes = [genes]
+
     _assert_dict_of_spatialdata(sdatas)
     missing_samples = set(sample_list) - set(sdatas.keys())
     if missing_samples:
@@ -252,8 +240,9 @@ def density(
     else:
         print("Using histogram density estimation.")
     
-    colorbar = _resolve_colorbar(colorbar, genes, isoform, by_codeword, only_outside)
-    
+    # colorbar = _resolve_colorbar(colorbar, genes, isoform, by_codeword, only_outside)
+    colorbar = _resolve_colorbar(colorbar, genes, isoform, by_codeword, compartment)
+
     res = {}
     global_vmax = 0
 
@@ -261,7 +250,7 @@ def density(
         sdata = sdatas[sample]
         adata = _assert_table_in_sdata(sdata, table_key)
         
-        if techno == "Merscope":
+        if technology == "Merscope":
             shape_key = list(sdata.shapes.keys())[0]
             transcript_key = list(sdata.points.keys())[0]
 
@@ -289,13 +278,14 @@ def density(
             shape_key=shape_key, 
             transcript_key=transcript_key,
             nb_grid=nb_grid,
-            techno=techno,
+            technology=technology,
             smooth=smooth,
             feature_key=feature_key,
             bin_size_um=bin_size_um, 
             box_bounds = sample_box_bounds,
-            only_in_cell=only_in_cell,
-            only_outside=only_outside,
+            compartment=compartment,
+            # only_in_cell=only_in_cell,
+            # only_outside=only_outside,
             density_kde=density_kde,
             scale=scale,
             pct_max=pct_max,
@@ -303,13 +293,14 @@ def density(
             by_codeword=by_codeword,
             aggregate=aggregate,
             )
-        vmax = max([v[1] for v in results.values()])
-        global_vmax = max(global_vmax, vmax)
+        vmax = max([v[1] for v in results.values()])    # dead code should be removed
+        global_vmax = max(global_vmax, vmax)            # dead code should be removed
         res[sample] = results
     
     gene_names = list(list(res.values())[0].keys())
-    
-    if genes and (set(genes) - set(gene_names)) and (not aggregate) and (not only_outside):
+
+    if genes and (set(genes) - set(gene_names)) and (not aggregate) and (compartment != "outside"):
+    # if genes and (set(genes) - set(gene_names)) and (not aggregate) and (not only_outside):
         missing = set(genes) - set(gene_names)
         print(f"Warning: Some genes ({missing}) were not found in the data and will be skipped.")
 
@@ -330,7 +321,7 @@ def density(
 
 
 def plot_density(
-    sdatas: sd.SpatialData | list[sd.SpatialData], 
+    sdatas: SpatialData | list[SpatialData], 
     genes: list | str | None,
     sample_key: str,
     isoform: str = None,
@@ -346,9 +337,10 @@ def plot_density(
     pct_max: int = 99,
     bin_size_um: float = 10.0,
     box_bounds: dict | list | tuple = None,
-    only_in_cell: bool = False,
-    only_outside: bool = False,
-    techno: str = "Xenium", # 'Xenium' or 'Merscope'
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
+    # only_outside: bool = False,
+    technology: str = "Xenium", # 'Xenium' or 'Merscope'
     clip_outside: bool = False,
     colorbar: str = None, #= "rows",  #"indiv", "rows", "global"
     by_codeword: bool = False,
@@ -387,7 +379,8 @@ def plot_density(
         print("Gene plotting: setting colorbar to 'rows'")
     elif colorbar:
         print(f"The colobar has been defined as '{colorbar}'")
-    elif only_outside:
+    elif compartment == "outside":
+    # elif only_outside:
         colorbar = 'rows'
         print("Unassigned RNA plotting: setting colorbar to 'rows'")
     else:
@@ -397,7 +390,7 @@ def plot_density(
     global_vmax = 0
 
     for sdata in sdatas:
-        if techno == "Merscope":
+        if technology == "Merscope":
             shape_key = list(sdata.shapes.keys())[0]
             transcript_key = list(sdata.points.keys())[0]
         sample = sdata[table_key].obs[sample_key].unique()[0]
@@ -423,13 +416,14 @@ def plot_density(
                 shape_key=shape_key, 
                 transcript_key=transcript_key,
                 nb_grid=nb_grid,
-                techno=techno,
+                technology=technology,
                 smooth=smooth,
                 feature_key=feature_key,
                 bin_size_um=bin_size_um, 
                 box_bounds = sample_box_bounds,
-                only_in_cell=only_in_cell,
-                only_outside=only_outside,
+                compartment=compartment,
+                # only_in_cell=only_in_cell,
+                # only_outside=only_outside,
                 density_kde=density_kde,
                 scale=scale,
                 pct_max=pct_max,
@@ -444,8 +438,9 @@ def plot_density(
     cmap.set_under('white')
 
     gene_names = list(list(res.values())[0].keys())
-    
-    if genes and (len(set(genes) - set(gene_names)) != 0) and (not aggregate) and (not only_outside):
+
+    if genes and (set(genes) - set(gene_names)) and (not aggregate) and (compartment != "outside"):
+    # if genes and (len(set(genes) - set(gene_names)) != 0) and (not aggregate) and (not only_outside):
         print(f"Warning: Some genes ({set(genes) - set(gene_names)}) were not found in the data and will be skipped")
     
     ncols = len(sample_list)
@@ -578,7 +573,7 @@ def _BlendMatrix(
     return blend_matrix
 
 
-def draw_blend_matrix(
+def _draw_blend_matrix(
     ax,
     blend_img,
     xlabel="gene2",
@@ -657,8 +652,164 @@ def draw_blend_matrix(
     )
 
 
+
+# TO ADD 
+# SCORE OF COLOCALIZATION ??
+# heatmap1[heatmap1 > 0] = 1
+# heatmap2[heatmap2 > 0] = 1
+# skimage.measure.intersection_coeff(heatmap1, heatmap2)
+# skimage.measure.manders_coloc_coeff(heatmap1, heatmap2)
+
 def colocalization(
-    sdatas,
+    sdatas: SpatialData | dict[str, SpatialData],
+    genes: list,
+    sample_list: list | tuple = None,
+    transcript_key: str = 'transcripts',
+    feature_key: str = 'feature_name',
+    table_key: str = "table",
+    pct_max: int = 99,
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
+    bin_size_um: float = 10.0,
+    scale: str = "common", # or "independent"
+    ncols: int = 4,
+    channels: tuple = ('red', 'green'),
+    background: str = "black",
+    figsize_per_subplots: tuple = (5,5), # figsize_per_ax
+    save: str | None = None,
+    dpi: int = 300, 
+):
+    """
+    Plot colocalization of two genes across multiple samples.
+    
+    scale="common"      → divise les deux heatmaps par max(pct1, pct2).
+                              Préserve l'abondance relative. Un gène 10× moins
+                              exprimé sera 10× moins visible.
+    scale="independent" → divise chaque heatmap par son propre percentile.
+                              Met les deux gènes sur le même pied visuel.
+                              Utile pour comparer des patterns spatiaux
+                              indépendamment de l'expression absolue.
+    """
+    sdatas = _normalize_sdatas(sdatas)
+    if sample_list is None:
+        sample_list = list(sdatas.keys())
+
+    if ncols < 1:
+        raise ValueError("'ncols' must be >= 1.")
+    
+    _assert_dict_of_spatialdata(sdatas)
+    missing_samples = set(sample_list) - set(sdatas.keys())
+    if missing_samples:
+        raise KeyError(
+            f"Sample(s) {missing_samples} not found in 'sdatas'. "
+            f"Available samples: {list(sdatas.keys())}."
+        )
+    
+    color_map = {
+        "red": [0, "#ff0000"],
+        "green": [1, "#00ff00"],
+        "blue": [2, '#0000FF']
+    }
+
+    if isinstance(genes, (str, tuple)):
+        genes = [genes] if isinstance(genes, str) else list(genes)
+    if len(genes) != 2:
+        raise ValueError("Please provide exactly 2 genes.")
+    if not sample_list:
+        raise ValueError("'sample_list' is empty.")
+    if scale not in ("common", "independent"):
+        raise ValueError("scale must be 'common' or 'independent'")
+    if len(channels) != 2 or channels[0] == channels[1] or not set(channels) <= set(color_map):
+        raise ValueError(f"'channels' must be 2 distinct values among {list(color_map)}.")
+    
+    res = {}
+
+    for sample in sample_list:
+        sdata = sdatas[sample]
+        adata = _assert_table_in_sdata(sdata, table_key)
+        _assert_element_in_sdata(sdata.points, transcript_key)
+        _assert_gene_in_panel(adata, genes)
+
+        heatmaps, _ = compute_coloc(
+            sdata=sdata,
+            genes=genes,
+            transcript_key=transcript_key,
+            feature_key=feature_key,
+            table_key=table_key,
+            compartment=compartment,
+            # only_in_cell=only_in_cell,
+            bin_size_um=bin_size_um,
+        )
+        res[sample] = heatmaps
+
+    # Plot
+    ncols = min(ncols, len(sample_list) + 1) #si ncols=1
+    nrows = math.ceil((len(sample_list) + 1) / ncols)
+    
+    figsize=(figsize_per_subplots[0]*ncols, figsize_per_subplots[1]*nrows)
+    fig = plt.figure(figsize=figsize)
+
+    for j, sample in enumerate(sample_list):
+        heatmap1 = res[sample][genes[0]]
+        heatmap2 = res[sample][genes[1]]
+
+        # Indep percentile
+        pct1 = np.max([1, np.nanpercentile(heatmap1, pct_max)]) 
+        pct2 = np.max([1, np.nanpercentile(heatmap2, pct_max)]) 
+
+        if scale == "common":
+            denom1 = denom2 = max(pct1, pct2)
+        else:
+            denom1, denom2 = pct1, pct2
+    
+        Z_A = np.clip(heatmap1 / denom1, 0, 1) # val > p95 => clip to 1 
+        Z_B = np.clip(heatmap2 / denom2, 0, 1)
+
+        # Normalize
+        # Z_A_norm = heatmap1 / p95_A 
+        # Z_B_norm = heatmap2 / p95_B 
+        # or with max
+        # Z_A_norm = heatmap1 / np.nanmax(heatmap1) 
+        # Z_B_norm = heatmap2  / np.nanmax(heatmap2) 
+        
+        RGB = np.zeros((*heatmap1.shape, 3), dtype=float)
+        RGB[..., color_map[channels[0]][0]] = Z_A 
+        RGB[..., color_map[channels[1]][0]] = Z_B 
+
+        if background == 'white':
+            background_mask = (Z_A == 0) & (Z_B == 0)
+            RGB[background_mask] = [1, 1, 1]
+
+        ax = fig.add_subplot(nrows, ncols, j + 1)
+        ax.imshow(RGB, origin="upper", rasterized=True, interpolation="nearest")
+        ax.set_title(sample)
+        ax.axis("off")
+        # ax.set_rasterized(True)
+    # fig.subplots_adjust(right=0.88)
+
+    ax = fig.add_subplot(nrows, ncols, j + 2)
+    blend_img = _BlendMatrix(
+        n=10, 
+        two_colors=(color_map[channels[0]][1], color_map[channels[1]][1]),
+        background=background)
+    _draw_blend_matrix(
+        ax, #axes[-1],
+        blend_img,
+        xlabel=genes[1],
+        ylabel=genes[0],
+        fontsize=12,
+    )
+
+    plt.tight_layout()
+
+    if isinstance(save, str):
+        plt.savefig(save, bbox_inches="tight", dpi=dpi) 
+    plt.show()
+
+
+
+def colocalization_list(
+    sdatas: SpatialData | dict[str, SpatialData],
     genes: list,
     sample_key: str,
     sample_list: list,
@@ -666,10 +817,10 @@ def colocalization(
     feature_key: str = 'feature_name',
     table_key: str = "table",
     pct_max: int = 99,
-    only_in_cell: bool = False,
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
     bin_size_um: int = 20,
-    
-    scale: str="common", # or "independent"
+    scale: str = "common", # or "independent"
     ncols: int = 4,
     channels: tuple = ('red', 'green'),
     figsize_per_subplots: tuple = (5,5),
@@ -714,7 +865,8 @@ def colocalization(
             transcript_key=transcript_key,
             feature_key=feature_key,
             table_key=table_key,
-            only_in_cell=only_in_cell,
+            compartment=compartment,
+            # only_in_cell=only_in_cell,
             bin_size_um=bin_size_um,
         )
         res[sample] = heatmaps
@@ -769,9 +921,10 @@ def colocalization(
 
     ax = fig.add_subplot(nrows, ncols, j + 2)
     blend_img = _BlendMatrix(
-        n=10, two_colors=(color_map[channels[0]][1], color_map[channels[1]][1]),
+        n=10, 
+        two_colors=(color_map[channels[0]][1], color_map[channels[1]][1]),
         background=background)
-    draw_blend_matrix(
+    _draw_blend_matrix(
         ax, #axes[-1],
         blend_img,
         xlabel=genes[1],
@@ -793,7 +946,8 @@ def one_samp_colocalization(
     transcript_key: str = 'transcripts',
     feature_key: str = 'feature_name',
     pct_max: int = 99,
-    only_in_cell: bool = False,
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
     bin_size_um: int = 20,
     figsize: tuple = (10, 6),
 ):
@@ -808,7 +962,8 @@ def one_samp_colocalization(
     df_transcripts = subset_transcripts(
         sdata=sdata, 
         genes=genes, 
-        only_in_cell = only_in_cell,
+        compartment=compartment,
+        # only_in_cell = only_in_cell,
         transcript_key=transcript_key,
         return_gpd=True)
 

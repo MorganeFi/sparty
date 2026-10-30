@@ -23,6 +23,7 @@ def add_shapes_from_hdf5(
     sdata: sd.SpatialData = None,
     path: str = None,
     target_coordinates: str = "microns",
+    table_key: str = 'table',
 ):
     """Add shapes from cell boundaries hdf5 files to spatialdata object.
 
@@ -36,14 +37,14 @@ def add_shapes_from_hdf5(
         target coordinates system.
 
     """
-    sdata.table.obs["geometry"] = np.array(sdata.table.obs.shape[0], dtype=object)
+    sdata[table_key].obs["geometry"] = np.array(sdata[table_key].obs.shape[0], dtype=object)
     z_indexes = ["0", "1", "2", "3", "4", "5", "6"]
 
-    for fov in pd.unique(sdata.table.obs["fov"]):
+    for fov in pd.unique(sdata[table_key].obs["fov"]):
         # try:
         with h5py.File(f"{path}/cell_boundaries/feature_data_{fov}.hdf5", "r") as f:
             print(fov)
-            for cell_id in sdata.table.obs.index[sdata.table.obs["fov"] == fov]:
+            for cell_id in sdata[table_key].obs.index[sdata[table_key].obs["fov"] == fov]:
                 # print(cell_id)
                 for z in z_indexes:
                     node = f"featuredata/{cell_id}/zIndex_{z}/p_0/coordinates"
@@ -51,11 +52,11 @@ def add_shapes_from_hdf5(
                     if node in f.keys():
                         temp = f[node][0]
                         polygon = Polygon(temp)
-                        sdata.table.obs["geometry"][cell_id] = polygon
+                        sdata[table_key].obs["geometry"][cell_id] = polygon
 
-    geo_df = gpd.GeoDataFrame(sdata.table.obs.geometry)
-    sdata.table.obs = sdata.table.obs.drop("geometry", axis=1)
-    key = sdata.table.uns["spatialdata_attrs"]["region"]
+    geo_df = gpd.GeoDataFrame(sdata[table_key].obs.geometry)
+    sdata[table_key].obs = sdata[table_key].obs.drop("geometry", axis=1)
+    key = sdata[table_key].uns["spatialdata_attrs"]["region"]
     sdata.add_shapes(key, ShapesModel.parse(geo_df, transformations={target_coordinates: Identity()}))
 
 
@@ -135,11 +136,11 @@ def add_to_points(
     shape_key
         shape_key in sdata from which get the centroid
     label_key
-        label_key in sdata.table.obs to add as shape element
+        label_key in sdata[table_key].obs to add as shape element
     x_key
-        x coordinate in sdata.table.obs to add as shape element x coordinate
+        x coordinate in sdata[table_key].obs to add as shape element x coordinate
     y_key
-        y coordinate in sdata.table.obs to add as shape element y coordinate
+        y coordinate in sdata[table_key].obs to add as shape element y coordinate
     target_coordinates
         target_coordinates system of sdata object
     
@@ -148,7 +149,7 @@ def add_to_points(
         to be completed
     """
     # can't do that
-    # sdata['PGW9-2-2A_region_0_polygons']['cell_type'] = sdata.table.obs.cell_type
+    # sdata['PGW9-2-2A_region_0_polygons']['cell_type'] = sdata[table_key].obs.cell_type
 
     # could also be done using centroid on polygons but ['x','y'] columns is great for counting along x axis in scis.pl.plot_shape_along_axis()
     # gdf = sdata['PGW9-2-2A_region_0_polygons'].centroid
@@ -162,7 +163,7 @@ def add_to_points(
             ddf, coordinates={"x": x_key, "y": y_key}, transformations={target_coordinates: Identity()}
     )
     
-    #df = pd.DataFrame(sdata.table.obs[[label_key, x_key, y_key]])
+    #df = pd.DataFrame(sdata[table_key].obs[[label_key, x_key, y_key]])
     #df = df.rename(columns={label_key: "ct"})
     #ddf = dd.from_pandas(df, npartitions=1)
     #sdata.points[point_key] = PointsModel.parse(
@@ -172,11 +173,12 @@ def add_to_points(
 
 def get_sdata_polygon(
     sdata: sd.SpatialData,
-    shape_key: str = "myshapes",
-    polygon_name_key: str = "name",
+    shape_key: str = 'myshapes',
+    polygon_name_key: str = 'name',
     polygon_name: str = None,
-    color_key: str = "celltype",
-    target_coordinates: str = "microns",
+    color_key: str = 'celltype',
+    table_key: str = 'table',
+    target_coordinates: str = 'microns',
     figsize: tuple = (8, 2),
 ) -> sd.SpatialData:
     """SpatialData polygon object using sd.polygon_query()
@@ -192,7 +194,7 @@ def get_sdata_polygon(
     polygon_name
         polygon name
     color_key
-        color key for UMAP plot, needed to sync sdata.table.uns[color_key + "_colors"]
+        color key for UMAP plot, needed to sync sdata[table_key].uns[color_key + "_colors"]
     target_coordinates
         target_coordinates system of sdata object
     figsize
@@ -216,7 +218,7 @@ def get_sdata_polygon(
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
     sdata.pl.render_images().pl.show(ax=ax1)
     sdata_poly.pl.render_shapes(elements=shape_key, outline=True, fill_alpha=0.25, outline_color="red").pl.show(ax=ax1)
-    sc.pl.embedding(sdata_poly.table, "umap", color=color_key, ax=ax2)
+    sc.pl.embedding(sdata_poly[table_key], "umap", color=color_key, ax=ax2)
     plt.tight_layout()
 
     return sdata_poly
@@ -226,7 +228,7 @@ def get_sdata_polygon(
 def pseudobulk(
     adata: ad.AnnData,
     replicate: str,
-    condition: str, # obv. need to be unique per replicate
+    condition: str, # obs. need to be unique per replicate
     groups_key: str,
     conds: list | None = None,
     pairwise: list | None = None,
@@ -257,13 +259,13 @@ def pseudobulk(
     conds
         list of the 2 conditions to compare. First is the test and second is the ref
     groups_key
-        sdata.table.obs key, i.e. cell types
+        adata.obs key, i.e. cell types
     groups
         specify the cell types to work with
     key_added
         The key added to `adata.uns['sparty']` result is saved to.
     layer
-        sdata.table count values layer
+        adata count values layer
     min_cells
         minimum cell number to keep replicate
     min_counts
@@ -442,11 +444,11 @@ def sdata_rotate(
     rotation_angle
         Rotation angle in degrees (counter-clockwise).
     obs_x, obs_y
-        Column names in sdata.table.obs storing coordinates.
+        Column names in sdata[table_key].obs storing coordinates.
     obsm_key
-        Key in sdata.table.obsm storing spatial coordinates.
+        Key in sdata[table_key].obsm storing spatial coordinates.
     table_key
-        Key in sdata['tables'] storing anndata object.
+        Key in sdata.tables storing anndata object.
     target_coordinates
         Coordinate system in which the transformation is applied.
     """
@@ -454,10 +456,10 @@ def sdata_rotate(
         return
 
     if obs_x not in sdata[table_key].obs or obs_y not in sdata[table_key].obs:
-        raise KeyError(f"{obs_x} and/or {obs_y} not found in sdata.table.obs")
+        raise KeyError(f"{obs_x} and/or {obs_y} not found in sdata[table_key].obs")
 
     if obsm_key not in sdata[table_key].obsm:
-        raise KeyError(f"{obsm_key} not found in sdata.table.obsm")
+        raise KeyError(f"{obsm_key} not found in sdata[table_key].obsm")
 
     theta = np.deg2rad(rotation_angle)
 
@@ -518,6 +520,7 @@ def sdata_querybox(
     y_origin: int = 0,
     obs_x: str = "center_x",
     obs_y: str = "center_y",
+    table_key: str = "table",
     target_coordinates: str = "microns",
 ) -> sd.SpatialData:
     """Subset an sdata object to the coordinates box received, then set origin to (x_origin,y_origin)
@@ -541,9 +544,9 @@ def sdata_querybox(
     y_origin
         define new y origin
     obs_x
-        x coordinate in sdata.table.obs
+        x coordinate in sdata[table_key].obs
     obs_y
-        y coordinate in sdata.table.obs
+        y coordinate in sdata[table_key].obs
     target_coordinates
         target_coordinates
 
@@ -563,12 +566,14 @@ def sdata_querybox(
     )
 
     if set_origin is True:
-        sdata_crop.table.obs[obs_x] = sdata_crop[sdata_crop.table.uns["spatialdata_attrs"]["region"][0]].centroid.x
-        sdata_crop.table.obs[obs_y] = sdata_crop[sdata_crop.table.uns["spatialdata_attrs"]["region"][0]].centroid.y
-        sdata_crop.table.obsm["spatial"] = sdata_crop.table.obs[[obs_x, obs_y]].to_numpy()
+        # sdata_crop[table_key].obs[obs_x] = sdata_crop[sdata_crop[table_key].uns["spatialdata_attrs"]["region"][0]].centroid.x
+        # sdata_crop[table_key].obs[obs_y] = sdata_crop[sdata_crop[table_key].uns["spatialdata_attrs"]["region"][0]].centroid.y
+        sdata_crop[table_key].obs[obs_x] = sdata_crop[sdata_crop[table_key].uns["spatialdata_attrs"]["region"]].centroid.x
+        sdata_crop[table_key].obs[obs_y] = sdata_crop[sdata_crop[table_key].uns["spatialdata_attrs"]["region"]].centroid.y
+        sdata_crop[table_key].obsm["spatial"] = sdata_crop[table_key].obs[[obs_x, obs_y]].to_numpy()
 
         translation = Translation(
-            [-sdata_crop.table.obs[obs_x].min() + x_origin, -sdata_crop.table.obs[obs_y].min() + y_origin],
+            [-sdata_crop[table_key].obs[obs_x].min() + x_origin, -sdata_crop[table_key].obs[obs_y].min() + y_origin],
             axes=("x", "y"),
         )
         elements = list(sdata_crop.images.keys()) + list(sdata_crop.points.keys()) + list(sdata_crop.shapes.keys())
@@ -578,9 +583,11 @@ def sdata_querybox(
         # convert to final coordinates
         sdata_out = sdata_crop.transform_to_coordinate_system(target_coordinates)
 
-        sdata_out.table.obs[obs_x] = sdata_out[sdata_out.table.uns["spatialdata_attrs"]["region"][0]].centroid.x
-        sdata_out.table.obs[obs_y] = sdata_out[sdata_out.table.uns["spatialdata_attrs"]["region"][0]].centroid.y
-        sdata_out.table.obsm["spatial"] = sdata_out.table.obs[[obs_x, obs_y]].to_numpy()
+        # sdata_out[table_key].obs[obs_x] = sdata_out[sdata_out[table_key].uns["spatialdata_attrs"]["region"][0]].centroid.x
+        # sdata_out[table_key].obs[obs_y] = sdata_out[sdata_out[table_key].uns["spatialdata_attrs"]["region"][0]].centroid.y
+        sdata_out[table_key].obs[obs_x] = sdata_out[sdata_out[table_key].uns["spatialdata_attrs"]["region"]].centroid.x
+        sdata_out[table_key].obs[obs_y] = sdata_out[sdata_out[table_key].uns["spatialdata_attrs"]["region"]].centroid.y
+        sdata_out[table_key].obsm["spatial"] = sdata_out[table_key].obs[[obs_x, obs_y]].to_numpy()
 
         return sdata_out
 
@@ -597,7 +604,7 @@ def sdata_querybox(
 #     mytype_key: str = "pseudotype",
 #     target_coordinates: str = "microns",
 # ) -> sd.SpatialData:
-#     """Prepare sdata.table.obs for tl.run_pseudobulk()
+#     """Prepare sdata['table'].obs for tl.run_pseudobulk()
 
 #     Parameters
 #     ----------
@@ -619,11 +626,11 @@ def sdata_querybox(
 #     """
 #     sdata[shape_key][["type", "replicate"]] = sdata[shape_key]["name"].str.split("_", expand=True)
 
-#     sdata.table.obs[myname_key] = "#NA"
-#     sdata.table.obs[mytype_key] = "#NA"
-#     # sdata.table.obs[myreplicate_key] = "#NA"
+#     sdata["table"].obs[myname_key] = "#NA"
+#     sdata["table"].obs[mytype_key] = "#NA"
+#     # sdata["table"].obs[myreplicate_key] = "#NA"
 
-#     region_key = sdata.table.uns["spatialdata_attrs"]["region"]
+#     region_key = sdata["table"].uns["spatialdata_attrs"]["region"]
 #     my_shapes = {region_key: sdata[region_key], shape_key: sdata[shape_key]}
 #     my_tables = {"table": sdata["table"]}
 #     sdata2 = SpatialData(shapes=my_shapes, tables=my_tables)
@@ -642,8 +649,8 @@ def sdata_querybox(
 #             target_coordinate_system=target_coordinates,
 #             filter_table=True,
 #         )
-#         sdata2.table.obs.loc[sdata3.table.obs.index.to_list(), myname_key] = myname
-#         sdata2.table.obs.loc[sdata3.table.obs.index.to_list(), mytype_key] = mytype
-#         # sdata.table.obs.loc[sdata2.table.obs.index.to_list(), myreplicate_key] = myreplicate
+#         sdata2["table"].obs.loc[sdata3["table"].obs.index.to_list(), myname_key] = myname
+#         sdata2["table"].obs.loc[sdata3["table"].obs.index.to_list(), mytype_key] = mytype
+#         # sdata["table"].obs.loc[sdata2["table"].obs.index.to_list(), myreplicate_key] = myreplicate
 
 #     return sdata2

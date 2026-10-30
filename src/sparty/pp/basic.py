@@ -103,7 +103,7 @@ def subsetSamples(
     fov_locations: pd.DataFrame,
     scale_factor: float = 0.2125,
     region: str = 'cell_boundaries',
-    techno: str = 'Xenium',
+    technology: str = 'Xenium',
 ) -> sd.SpatialData:
     """    
     Subset SpatialData object based on specified regions and sample.
@@ -124,7 +124,7 @@ def subsetSamples(
         Scale factor to convert pixel dimensions to microns.
     region
         Region key in SpatialData object.
-    techno
+    technology
         Technology type (e.g., 'Xenium').
         
     Returns

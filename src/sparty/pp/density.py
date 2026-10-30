@@ -5,7 +5,7 @@ import geopandas as gpd
 from scipy.stats import gaussian_kde
 from spatialdata.transformations import get_transformation 
 # import dask.dataframe as dd
-from .._constants import XeniumKeys, MerscopeKeys, CosmxKeys
+from .._constants import XeniumKeys, MerscopeKeys, CosmxKeys, Compartment
 
 from ..pp.transformations import compute_bounds_gpd
 from ..pp.transcripts import subset_transcripts
@@ -55,13 +55,14 @@ def density_count_genes(
     shape_key: str = "cell_boundaries",
     transcript_key: str = 'transcripts',
     nb_grid: int = 200j, 
-    techno: str = "Xenium", # 'Xenium' or 'Merscope'
+    technology: str = "Xenium", # 'Xenium' or 'Merscope'
     smooth: float = 1.0,
     bin_size_um: float = 10.0,
     feature_key: str = None,
     box_bounds: list | tuple = None,
-    only_in_cell: bool = False,
-    only_outside: bool = False,
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
+    # only_outside: bool = False,
     density_kde: bool = False,
     scale: bool = False,
     pct_max: int = 99,
@@ -94,18 +95,19 @@ def density_count_genes(
             "Xenium": XeniumKeys.FEATURE_KEY,
             "Merscope": MerscopeKeys.FEATURE_KEY,
             "Cosmx": CosmxKeys.FEATURE_KEY,
-        }.get(techno)
+        }.get(technology)
         if feature_key is None:
-            raise ValueError(f"No default feature_key for techno='{techno}', please specify one explicitly.")
+            raise ValueError(f"No default feature_key for technology='{technology}', please specify one explicitly.")
 
     data = subset_transcripts(
         sdata=sdata,
         genes=genes,
         # feature_key=feature_key,
         transcript_key= transcript_key,
-        techno=techno,
-        only_in_cell=only_in_cell,
-        only_outside=only_outside,
+        technology=technology,
+        compartment=compartment,
+        # only_in_cell=only_in_cell,
+        # only_outside=only_outside,
         scale=scale,
         return_gpd = return_gpd,
         )   
@@ -137,13 +139,15 @@ def density_count_genes(
     
     results = {}
 
-    if (aggregate and len(genes) > 1) or (only_outside):
+    if (aggregate and len(genes) > 1) or (compartment == "outside"):
+    # if (aggregate and len(genes) > 1) or (only_outside):
         gene_iter = [None]   # only one
     else:
         gene_iter = genes
 
     for gene in gene_iter:
-        if only_outside: # and not gene: # ajoutee 04/03/26
+        if compartment == "outside":
+        # if only_outside: # and not gene: # ajoutee 04/03/26
             sub_data = data
             key = 'Unassigned RNA'
 
@@ -184,7 +188,8 @@ def compute_coloc(
     transcript_key: str = "transcripts",
     feature_key: str = "feature_name",
     table_key: str = "table",
-    only_in_cell: bool = False,
+    compartment: Compartment = "all",
+    # only_in_cell: bool = False,
     bin_size_um: int = 20,
 ) -> tuple:
     """
@@ -210,7 +215,8 @@ def compute_coloc(
     df_transcripts = subset_transcripts(
         sdata=sdata,
         genes=genes,
-        only_in_cell=only_in_cell,
+        compartment=compartment,
+        # only_in_cell=only_in_cell,
         transcript_key=transcript_key,
         return_gpd = True,
     )

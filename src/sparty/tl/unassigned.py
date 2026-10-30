@@ -10,6 +10,7 @@ import spatialdata as sd
 import shapely 
 
 from ..pp.transcripts import subset_transcripts
+from .._constants import Compartment 
 
 def compute_matrix_from_transcripts(
     data,
@@ -131,11 +132,15 @@ def unassigned_RNA(
     shape_key: str = 'bin_boundaries',
     table_key: str = 'unassigned',
     bin_key: str = 'bin_id',
-    techno: str = "Xenium",
+    technology: str = "Xenium",
     min_counts: int = 0,
+    compartment: Compartment = "outside",
+    # only_in_cell: bool = False, 
+    # only_outside: bool = True,
     add_bin_shape: bool = False,
     only_scale: bool = False,
     target_coordinates: str ='global',
+    verbose: bool = False,
 ) -> ad.AnnData | None :
     """
     Create bins for unassigned transcripts.
@@ -148,23 +153,27 @@ def unassigned_RNA(
     -------
         to be completed
     """
-    print('1) Start by subseting all valid transcripts...')
+    if verbose:
+        print('1) Start by subseting all valid transcripts...')
     data = subset_transcripts(
         sdata=sdata,
         genes= None,
-        feature_key=feature_key,
+        # feature_key=feature_key,
         transcript_key= transcript_key,
-        techno=techno,
-        only_in_cell = False, # a modifier pour prendre uniquement "cell", "outside" or "all" ==> ex : which_transcripts = "cell" or "outside" or "all"
-        only_outside = True,
+        technology=technology,
+        compartment=compartment,
+        # only_in_cell = only_in_cell, 
+        # only_outside = only_outside,
         scale=False,
         return_gpd = False,
         ) 
     
-    print("2) Create bins and assign transcripts to a bin identifiant...")
+    if verbose:
+        print("2) Create bins and assign transcripts to a bin identifiant...")
     data, x_edges, y_edges = assign_bins(data, bin_size_um=bin_size_um)
     
-    print('3) Create metadata...')
+    if verbose:
+        print('3) Create metadata...')
     centroid_dict = (
         data.groupby(bin_key)[["center_x", "center_y"]]
         .first()
@@ -173,14 +182,16 @@ def unassigned_RNA(
     )
     metadata = pd.DataFrame(centroid_dict, index=['center_x', 'center_y']).T
     
-    print('3) Compute matrix bin by gene...')
+    if verbose:
+        print('4) Compute matrix bin by gene...')
     matrix, bin_uniques, feat_uniques = compute_matrix_from_transcripts(
         data,    
         cell_id= bin_key,
         feature_key = 'feature_name'
     )
-    
-    print('4) Create anndata object...')
+
+    if verbose:
+        print('5) Create anndata object...')
     bin_adata = ad.AnnData(
         X = matrix, 
         obs = metadata.loc[bin_uniques],
@@ -192,14 +203,14 @@ def unassigned_RNA(
         'feature_key': feature_key,
         'instance_key': bin_key,
     }
-    # print(bin_adata.n_obs)
 
     if min_counts:
         sc.pp.filter_cells(bin_adata, min_counts=min_counts)
-        # print(bin_adata.n_obs)
+
 
     if add_bin_shape:
-        print('5) Add bin shape...')
+        if verbose:
+            print('6) Add bin shape...')
         n_y = data["y_bin"].nunique()  
         gdf = bin_to_gpd_grid(
             x_edges=x_edges, 
@@ -207,9 +218,9 @@ def unassigned_RNA(
             cell_key=bin_key,
             n_y=n_y, 
         )
-        # print(len(gdf))
+
         gdf = gdf.loc[bin_adata.obs_names]
-        # print(len(gdf))
+   
         sdata.shapes[shape_key] = ShapesModel.parse(
             gdf, 
             transformations = {target_coordinates: Identity()} #si deja dans coordinate_system ne pas le mettre !!

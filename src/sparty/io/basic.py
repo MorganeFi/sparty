@@ -169,7 +169,7 @@ def load_cosmx(
 
 
 # make a class load_data
-# parameter -> techno = xenium merscope or cosmx
+# parameter -> technology = xenium merscope or cosmx
 # xenium = {"function" : spatialdata_io.xenium(path, n_jobs = n_jobs),
 #           "region" : region,
 #           "feature_key" : "feature_name"}

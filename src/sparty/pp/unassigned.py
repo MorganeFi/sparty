@@ -14,6 +14,7 @@ from spatialdata.transformations import (
     set_transformation
 )
 from .transcripts import subset_transcripts
+from .._constants import Compartment
 
 
 def min_max_round(
@@ -138,7 +139,10 @@ def unassigned_RNA(
     shape_key: str = 'bin_boundaries',
     table_key: str = 'unassigned',
     bin_key: str = 'bin_id',
-    techno: str = "Xenium",
+    technology: str = "Xenium",
+    compartment: Compartment = "outside",
+    # only_in_cell = False, 
+    # only_outside = True,
     min_counts: int = 0,
     add_bin_shape: bool = False,
     only_scale: bool = False,
@@ -150,9 +154,10 @@ def unassigned_RNA(
         genes= None,
         feature_key=feature_key,
         transcript_key= transcript_key,
-        techno=techno,
-        only_in_cell = False, # a modifier pour prendre uniquement "cell", "outside" or "all" ==> ex : which_transcripts = "cell" or "outside" or "all"
-        only_outside = True,
+        technology=technology,
+        compartment=compartment,
+        # only_in_cell = only_in_cell, 
+        # only_outside = only_outside,
         scale=False,
         return_gpd = False,
         ) 

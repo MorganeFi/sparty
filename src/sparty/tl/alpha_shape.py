@@ -330,6 +330,199 @@ def alpha_shape_optimal(
 
 
 
+ 
+def _get_coords_from_adata(
+    adata: AnnData,
+    spatial_key: str = "spatial",
+    x_col: str = "x_centroid",
+    y_col: str = "y_centroid",
+) -> np.ndarray:
+    """Fetch an (n, 2) coordinate array from ``adata``.
+ 
+    Looks first in ``adata.obsm[spatial_key]`` (standard scverse convention),
+    then falls back to ``adata.obs[[x_col, y_col]]`` (e.g. Xenium-style
+    centroid columns).
+ 
+    Parameters
+    ----------
+    adata
+        Annotated data object.
+    spatial_key
+        Key in ``adata.obsm`` holding an (n, 2) (or more) coordinate array.
+    x_col, y_col
+        Columns in ``adata.obs`` used as a fallback if ``spatial_key`` is
+        absent from ``adata.obsm``.
+ 
+    Returns
+    -------
+    np.ndarray
+        (n, 2) array of x, y coordinates.
+    """
+    if spatial_key in adata.obsm:
+        coords = np.asarray(adata.obsm[spatial_key])[:, :2]
+    elif x_col in adata.obs.columns and y_col in adata.obs.columns:
+        coords = adata.obs[[x_col, y_col]].to_numpy(dtype=float)
+    else:
+        raise KeyError(
+            f"Could not find spatial coordinates: neither adata.obsm[{spatial_key!r}] "
+            f"nor adata.obs[[{x_col!r}, {y_col!r}]] exist."
+        )
+    return coords
+ 
+ 
+def alpha_shape_optimal_adata(
+    adata: AnnData,
+    group_by: str | None = None,
+    groups: int | str | list | None = None,
+    spatial_key: str = "spatial",
+    x_col: str = "x_centroid",
+    y_col: str = "y_centroid",
+    convex_hull: bool = False,
+    only_shape: bool = True,
+    percentile: float = 99.0,
+    connectivity_key: str = "spatial_connectivities",
+    distances_key: str = "spatial_distances",
+    neighs_key: str = "spatial_neighbors",
+    option: int = 1,
+    # option 1 = remove long link et largest_cc
+    #  option 2 = len(list_points) * percentile / 100
+    smooth: bool = True,
+    buffer_factor: float = 3.0,
+    simplify_frac: float = 0.5,
+    bridge_margin: float = 1.1,
+    max_bridge_dist: float | None = None,
+) -> shapely.Polygon | tuple:
+    """Create a shape from a point cloud using the alpha-shape algorithm.
+ 
+    This is an ``AnnData``-only adapter of :func:`alpha_shape_optimal`: it
+    reads coordinates directly from ``adata.obsm[spatial_key]`` (or, as a
+    fallback, from ``adata.obs[[x_col, y_col]]``) instead of going through a
+    ``SpatialData`` shapes element, so it does not require ``sdata``,
+    ``table_key``, ``cell_id`` or ``region``/``shape_key``.
+ 
+    Parameters
+    ----------
+    adata
+        Annotated data object with spatial coordinates (see ``spatial_key``,
+        ``x_col``, ``y_col``).
+    group_by
+        Column in ``adata.obs`` used to select the group of cells (e.g. a
+        spatial domain / niche label). If ``None``, all cells in ``adata``
+        are used.
+    groups
+        Value(s) of ``group_by`` to include (e.g. ``"cortex"``). Ignored if
+        ``group_by`` is ``None``.
+    spatial_key
+        Key in ``adata.obsm`` holding the (n, 2) coordinate array.
+    x_col, y_col
+        Columns in ``adata.obs`` used as a fallback if ``spatial_key`` is
+        absent from ``adata.obsm``.
+    convex_hull
+        If True, return the convex hull instead of the alpha-shape.
+    only_shape
+        If True, return only the polygon. Otherwise also return
+        ``(alpha, alpha_cells)``.
+    percentile
+        Percentile threshold used by :func:`remove_long_links` to trim the
+        Delaunay graph before taking the largest connected component.
+    connectivity_key, distances_key, neighs_key
+        Keys in ``adata.obsp``/``adata.uns`` for the spatial neighbors graph.
+    option
+        1: target cell count = size of the largest connected component after
+           trimming long Delaunay links (recommended, default).
+        2: target cell count = percentile fraction of all group cells.
+    smooth
+        If True (default), automatically bridge disjoint parts and smooth
+        the resulting polygon's boundary using the local point-cloud
+        resolution (see :func:`_geometry_utils.auto_process_shape`).
+        Ignored when ``convex_hull=True``.
+    buffer_factor, simplify_frac, bridge_margin, max_bridge_dist
+        Passed through to :func:`_geometry_utils.auto_process_shape`.
+ 
+    Returns
+    -------
+    shapely.Polygon | tuple
+        The (optionally smoothed) polygon, or ``(polygon, alpha, alpha_cells)``
+        if ``only_shape=False``.
+    """
+    if group_by is not None:
+        if not isinstance(groups, list):
+            groups = [groups]
+        adata = adata[adata.obs[group_by].isin(groups)].copy()
+    else:
+        adata = adata.copy()
+ 
+    coords = _get_coords_from_adata(adata, spatial_key=spatial_key, x_col=x_col, y_col=y_col)
+    # squidpy's spatial_neighbors reads from adata.obsm["spatial"], so make
+    # sure it is populated even when coordinates came from obs columns.
+    adata.obsm["spatial"] = coords
+ 
+    largest_cc = None
+    if option == 1 or convex_hull:
+        print(f"Remove long links > {percentile} percentile...")
+        sq.gr.spatial_neighbors(adata, coord_type="generic", delaunay=True)
+        remove_long_links(
+            adata,
+            distance_percentile=percentile,
+            connectivity_key=connectivity_key,
+            distances_key=distances_key,
+            neighs_key=neighs_key,
+        )
+        G = nx.from_numpy_array(adata.obsp[connectivity_key].todense())
+        largest_cc = max(nx.connected_components(G), key=len)
+ 
+    if convex_hull:
+        print("Convex hull...")
+        sub_idx = list(largest_cc)
+        list_points = [shapely.Point(xy) for xy in coords[sub_idx]]
+        pol = shapely.convex_hull(shapely.MultiPoint(list_points))
+        # A convex hull has no notches/branches/disjoint parts by
+        # construction, so bridging/smoothing are unnecessary here.
+        return pol
+ 
+    # --- Non-convex-hull path -------------------------------------------
+    # Both the target cell count (nb_cells) and the point cloud searched
+    # (list_points) must come from the SAME cell population, otherwise the
+    # dichotomic search in find_optimal_alpha optimizes against an
+    # inconsistent reference.
+    if option == 1:
+        sub_idx = list(largest_cc)
+        nb_cells = len(largest_cc)
+        print(f"Target cell count (largest connected component): {nb_cells}")
+    elif option == 2:
+        sub_idx = list(range(adata.n_obs))
+        nb_cells = int(len(sub_idx) * percentile / 100)
+        print(f"Target cell count (percentile of group cells): {nb_cells}")
+    else:
+        raise ValueError(f"Unknown option={option!r}, expected 1 or 2.")
+ 
+    list_points = [shapely.Point(xy) for xy in coords[sub_idx]]
+ 
+    pol, alpha, alpha_cells = find_optimal_alpha(
+        points=list_points, target_count=nb_cells, upper_bound=1000
+    )
+    print(f"alpha={alpha}: {alpha_cells} cells")
+ 
+    if smooth:
+        mask = np.zeros(adata.n_obs, dtype=bool)
+        mask[sub_idx] = True
+        pol = auto_process_shape(
+            pol,
+            adata=adata,
+            mask=mask,
+            distances_key=distances_key,
+            buffer_factor=buffer_factor,
+            simplify_frac=simplify_frac,
+            bridge_margin=bridge_margin,
+            max_bridge_dist=max_bridge_dist,
+        )
+ 
+    if only_shape:
+        return pol
+    return pol, alpha, alpha_cells
+ 
+
+ 
 
 def alpha_shape(
     points: list,

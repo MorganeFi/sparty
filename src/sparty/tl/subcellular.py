@@ -3,6 +3,7 @@ import geopandas as gpd
 import pandas as pd
  
 from .._registry import TECHNO_REGISTRY
+from .._constants import Compartment
 from .._validation import (
     _assert_spatialdata,
     _assert_table_in_sdata,
@@ -20,7 +21,8 @@ def compute_transcript_nucleus_distance(
     group_key: str,
     groups: str,  # single group value; list | None = None could be a future extension
     max_dist: float = 20.0,
-    techno: str = "xenium",
+    technology: str = "xenium",
+    compartment: Compartment = "all",
     cell_key: str | None = None,
     feature_key: str | None = None,
     shape_key: str = "nucleus_boundaries",
@@ -39,7 +41,7 @@ def compute_transcript_nucleus_distance(
         to be completed
     """
     _assert_spatialdata(sdata)
-    techno = _assert_technology_supported(techno)
+    technology = _assert_technology_supported(technology)
     adata = _assert_table_in_sdata(sdata, table_key)
  
     if len(genes) < 2:
@@ -58,7 +60,7 @@ def compute_transcript_nucleus_distance(
     # Resolve technology-specific column names / unassigned sentinel value
     # instead of hardcoding "UNASSIGNED" (which is Xenium-only: Merscope
     # uses -1, CosMx uses 0).
-    Keys = TECHNO_REGISTRY[techno]["keys"]
+    Keys = TECHNO_REGISTRY[technology]["keys"]
     cell_key = cell_key or Keys.CELL_ID
     feature_key = feature_key or Keys.FEATURE_KEY
     unassigned_id = Keys.UNASSIGNED_CELL_ID
@@ -66,8 +68,9 @@ def compute_transcript_nucleus_distance(
     df_transcripts = subset_transcripts(
         sdata=sdata,
         genes=genes,
-        techno=techno,
-        only_in_cell=False,
+        technology=technology,
+        compartment=compartment,
+        # only_in_cell=False,
         transform=False,
         return_gpd=True,
     )
