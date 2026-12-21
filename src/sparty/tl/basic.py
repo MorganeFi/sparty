@@ -225,7 +225,7 @@ def get_sdata_polygon(
 
 
 ## WILL BE MOVED AND UPDATED IN _pseudobulk.py
-def pseudobulk(
+def pseudobulk_legacy(
     adata: ad.AnnData,
     replicate: str,
     condition: str, # obs. need to be unique per replicate
@@ -233,7 +233,6 @@ def pseudobulk(
     conds: list | None = None,
     pairwise: list | None = None,
     groups: list | None = None,
-    key_added: str = 'results',
     paired: bool = False,
     layer: str = "counts",
     min_cells: int = 5,
@@ -244,6 +243,8 @@ def pseudobulk(
     digits: int = 3,
     shrink_LFC: bool = False,
     join_by: str = '..',
+    key_added: str = "pseudobulk",
+    # key_added: str = 'results',
     quiet: bool = True,
 ) -> pd.DataFrame:
     """Decoupler pydeseq2 pseudobulk handler.
@@ -288,7 +289,8 @@ def pseudobulk(
     Return a global pd.DataFrame containing the pseudobulk analysis for plotting.
     """
     # https://decoupler-py.readthedocs.io/en/latest/notebooks/pseudobulk.html
-    adata.uns["sparty"] = {}
+    adata.uns.setdefault("sparty", {})
+    adata.uns["sparty"][key_added] = {}    
     
     if groups is None:
         groups = adata.obs[groups_key].cat.categories.tolist()
@@ -301,7 +303,7 @@ def pseudobulk(
     elif (conds is None) & (pairwise != None):
         conds = list(set(itertools.chain(*pairwise)))
 
-    adata.uns['sparty']['params'] = {
+    adata.uns['sparty'][key_added]['params'] = {
         'replicate': replicate,
         'groups_col': [groups_key, condition],
     }
@@ -328,7 +330,7 @@ def pseudobulk(
         [groups_key, condition]
         ].astype(str).agg(join_by.join, axis=1).values
 
-    adata.uns["sparty"]["matrix"] = pd.DataFrame(pdata.X.T, index=pdata.var_names, columns=pdata.obs_names) 
+    adata.uns["sparty"][key_added]["matrix"] = pd.DataFrame(pdata.X.T, index=pdata.var_names, columns=pdata.obs_names) 
     # dc.plot_psbulk_samples(pdata, groupby=[replicate, groups_key], figsize=figsize)
   
     if not design:
@@ -415,9 +417,9 @@ def pseudobulk(
 
                     df_total = pd.concat([df_total, results_df.reset_index(names="gene")])
           
-    adata.uns["sparty"][key_added] = df_total.reset_index(drop=True)
+    adata.uns["sparty"][key_added]["result"] = df_total.reset_index(drop=True)
     # return 
-    return adata.uns["sparty"][key_added]
+    return adata.uns["sparty"][key_added]["result"]
 
 
 def sdata_rotate(

@@ -5,8 +5,6 @@ import numpy as np
 import pandas as pd
 from pydeseq2.dds import DeseqDataSet
 from pydeseq2.ds import DeseqStats
-import edgepython as ep
-import patsy
 
 from tqdm import tqdm
 
@@ -165,8 +163,9 @@ def _is_comparable(
     sub: ad.AnnData,
     condition: str,
     replicate: str,
-    min_count_gene: int,
-    min_total_count_gene: int,
+    min_count_gene: int = 5,
+    min_total_count_gene: int = 15,
+    min_replicates: int = 3,
 ) -> bool:
     """Check whether a subset has enough conditions/replicates/genes to run DESeq2.
 
@@ -188,7 +187,7 @@ def _is_comparable(
     )
     # need >=1 gene surviving filtering and >=3 distinct replicates
     # (redundant if unpaired, but critical when paired: same donor counted in both conditions)
-    return sub.n_vars > 0 and sub.obs[replicate].nunique() >= 3
+    return sub.n_vars > 0 and sub.obs[replicate].nunique() >= min_replicates
 
 
 
@@ -213,82 +212,82 @@ def _run_deseq2(
     stat_res = DeseqStats(dds, contrast=[condition, test, ref], quiet=quiet)
     stat_res.summary()
 
-    if shrink_LFC:
+    if shrink_LFC: # T/F 
         stat_res.lfc_shrink(stat_res.contrast_vector.index[1])
 
     return stat_res.results_df
 
 
-# def _run_edger(
-#     sub: ad.AnnData,
-#     design: str,
-#     condition: str,
-#     test: str,
-#     ref: str,
-#     quiet: bool,
-# ) -> pd.DataFrame:
-#     """Run edgeR (via edgePython, https://github.com/pachterlab/edgePython) on a
-#     prepared, filtered subset and return the raw results_df.
+def _run_edgepython(
+    sub: ad.AnnData,
+    design: str,
+    condition: str,
+    test: str,
+    ref: str,
+    quiet: bool,
+) -> pd.DataFrame:
+    """Run edgeR (via edgePython, https://github.com/pachterlab/edgePython) on a
+    prepared, filtered subset and return the raw results_df.
 
-#     Mirrors `_run_deseq2`'s contract (same inputs, gene-indexed results_df
-#     output) so the two engines are interchangeable in `pseudobulk()`. Pure
-#     w.r.t. the caller's state: only reads `sub`.
+    Mirrors `_run_deseq2`'s contract (same inputs, gene-indexed results_df
+    output) so the two engines are interchangeable in `pseudobulk()`. Pure
+    w.r.t. the caller's state: only reads `sub`.
 
-#     Pipeline: build a DGEList -> TMM normalization -> dispersion estimation
-#     -> quasi-likelihood GLM fit -> QL F-test on the `test` vs `ref`
-#     coefficient -> extract all genes' results, re-indexed by gene and with
-#     columns renamed to match DESeq2's naming (`log2FoldChange`, `pvalue`,
-#     `padj`) so downstream code doesn't need to branch on which engine ran.
+    Pipeline: build a DGEList -> TMM normalization -> dispersion estimation
+    -> quasi-likelihood GLM fit -> QL F-test on the `test` vs `ref`
+    coefficient -> extract all genes' results, re-indexed by gene and with
+    columns renamed to match DESeq2's naming (`log2FoldChange`, `pvalue`,
+    `padj`) so downstream code doesn't need to branch on which engine ran.
 
-#     Requires the optional `edgepython` and `patsy` dependencies
-#     (`pip install "edgepython[formula]"`).
-#     """
-#     try:
-#         import edgepython as ep
-#         import patsy
-#     except ImportError as e:
-#         raise ImportError(
-#             "`_run_edger` requires the optional `edgepython` and `patsy` "
-#             "dependencies. Install with `pip install \"edgepython[formula]\"`."
-#         ) from e
+    Requires the optional `edgepython` and `patsy` dependencies
+    (`pip install "edgepython[formula]"`).
+    """
+    try:
+        import edgepython as ep
+        import patsy
+    except ImportError as e:
+        raise ImportError(
+            "`_run_edgepython` requires the optional `edgepython` and `patsy` "
+            "dependencies. Install with `pip install \"edgepython[formula]\"`."
+        ) from e
 
-#     # edgePython expects a genes x samples count matrix; `sub` is samples x genes.
-#     counts = np.asarray(sub.X.T)
-#     group = sub.obs[condition].astype(str).to_numpy()
+    # edgePython expects a genes x samples count matrix; `sub` is samples x genes.
+    counts = np.asarray(sub.X.T)
+    group = sub.obs[condition].astype(str).to_numpy()
 
-#     y = ep.make_dgelist(counts=counts, group=group)
-#     y = ep.calc_norm_factors(y)
+    y = ep.make_dgelist(counts=counts, group=group)
+    y = ep.calc_norm_factors(y)
 
-#     # Force `ref` as the reference level so the resulting coefficient reads
-#     # as test-vs-ref, matching DESeq2's `contrast=[condition, test, ref]`.
-#     design_formula = design.replace(
-#         condition, f'C({condition}, Treatment(reference="{ref}"))'
-#     )
-#     dmatrix = patsy.dmatrix(design_formula, sub.obs, return_type="dataframe")
+    # Force `ref` as the reference level so the resulting coefficient reads
+    # as test-vs-ref, matching DESeq2's `contrast=[condition, test, ref]`.
+    design_formula = design.replace(
+        condition, f'C({condition}, Treatment(reference="{ref}"))'
+    )
+    dmatrix = patsy.dmatrix(design_formula, sub.obs, return_type="dataframe")
 
-#     coef_name = f'C({condition}, Treatment(reference="{ref}"))[T.{test}]'
-#     if coef_name not in dmatrix.columns:
-#         raise ValueError(
-#             f"Could not find coefficient `{coef_name}` in the design matrix "
-#             f"columns: {dmatrix.columns.tolist()}. Check that `design` "
-#             f"includes `{condition}` exactly as written."
-#         )
-#     coef_idx = list(dmatrix.columns).index(coef_name)
+    coef_name = f'C({condition}, Treatment(reference="{ref}"))[T.{test}]'
+    if coef_name not in dmatrix.columns:
+        raise ValueError(
+            f"Could not find coefficient `{coef_name}` in the design matrix "
+            f"columns: {dmatrix.columns.tolist()}. Check that `design` "
+            f"includes `{condition}` exactly as written."
+        )
+    coef_idx = list(dmatrix.columns).index(coef_name)
 
-#     y = ep.estimate_disp(y, design=dmatrix.to_numpy())
-#     fit = ep.glm_ql_fit(y, dmatrix.to_numpy())
-#     res = ep.glm_ql_ftest(fit, coef=coef_idx)
+    y = ep.estimate_disp(y, design=dmatrix.to_numpy())
+    fit = ep.glm_ql_fit(y, dmatrix.to_numpy())
+    res = ep.glm_ql_ftest(fit, coef=coef_idx)
 
-#     # sort_by="none" keeps the original gene order, needed to remap the
-#     # integer-positional index back to gene names below.
-#     top = ep.top_tags(res, n=sub.n_vars, sort_by="none")
-#     results_df = top["table"]
-#     results_df.index = sub.var_names[results_df.index]
-#     results_df = results_df.rename(
-#         columns={"logFC": "log2FoldChange", "PValue": "pvalue", "FDR": "padj"}
-#     )
+    # sort_by="none" keeps the original gene order, needed to remap the
+    # integer-positional index back to gene names below.
+    top = ep.top_tags(res, n=sub.n_vars, sort_by="none")
+    results_df = top["table"]
+    results_df.index = sub.var_names[results_df.index]
+    results_df = results_df.rename(
+        columns={"logFC": "log2FoldChange", "PValue": "pvalue", "FDR": "padj"}
+    )
 
-#     return results_df
+    return results_df
 
 
 def _add_pseudobulk_stats(
@@ -342,7 +341,7 @@ def _add_pseudobulk_stats(
     return results_df.reset_index(names="gene")
 
 
-def pseudobulk_V2(
+def pseudobulk(
     adata: ad.AnnData,
     replicate: str,
     condition: str,  # needs to be unique per replicate
@@ -357,8 +356,10 @@ def pseudobulk_V2(
     min_counts: int = 100,
     min_count_gene: int = 10,
     min_total_count_gene: int = 15,
+    min_replicates: int = 3,
     design: str | None = None,
     continuous_vars: list[str] | None = None,
+    tool: str = "deseq2", # or edgepython
     digits: int = 3,
     shrink_LFC: bool = False,
     join_by: str = "..",
@@ -432,7 +433,8 @@ def pseudobulk_V2(
             f"computation. Use `force=True` to recompute and overwrite."
         )
         return adata.uns["sparty"][key_added]["result"]
- 
+    if tool not in ['deseq2', 'edgepython']:
+        raise ValueError(f"`tool` must be one of {['deseq2', 'edgepython']}, got {tool!r}.")
     groups = _resolve_groups(adata, groups_key, groups)
     conds, pairwise = _resolve_pairwise_comparisons(adata, condition, conds)
  
@@ -460,10 +462,16 @@ def pseudobulk_V2(
                 pdata, ct, groups_key, condition, test, ref, replicate, paired, continuous_vars
             )
  
-            if not _is_comparable(sub, condition, replicate, min_count_gene, min_total_count_gene):
+            if not _is_comparable(
+                sub, condition, replicate, 
+                min_count_gene, min_total_count_gene, min_replicates):
                 continue
- 
-            results_df = _run_deseq2(sub, design, condition, test, ref, shrink_LFC, quiet)
+
+            if tool == "deseq2":
+                results_df = _run_deseq2(sub, design, condition, test, ref, shrink_LFC, quiet)
+            elif tool == "edgepython":
+                results_df = _run_edgepython(sub, design, condition, test, ref, quiet)
+            
             results_df = _add_pseudobulk_stats(
                 results_df, sub, adconds, ct, groups_key, condition, test, ref,
                 replicate, layer, join_by, digits,
@@ -482,10 +490,12 @@ def pseudobulk_V2(
             "paired": paired,
             "conds": conds,
             "pairwise": pairwise,
+            "tool": tool,
             "min_cells": min_cells,
             "min_counts": min_counts,
             "min_count_gene": min_count_gene,
             "min_total_count_gene": min_total_count_gene,
+            "min_replicates": min_replicates,
             "continuous_vars": continuous_vars,
             "shrink_LFC": shrink_LFC,
         },

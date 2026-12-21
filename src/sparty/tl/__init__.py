@@ -6,13 +6,13 @@ from .basic import (
     add_shapes_from_hdf5,
     add_to_points,
     get_sdata_polygon,
-    pseudobulk,
+    pseudobulk_legacy ,
     sdata_querybox,
     sdata_rotate,
 )
 
 from ._pseudobulk import (
-    pseudobulk_V2,
+    pseudobulk,
 )
 
 from .shapes import (
@@ -70,7 +70,7 @@ __all__ = [
     "unassigned_RNA",
     "compute_transcript_nucleus_distance",
     "centerlinev1",
-    "pseudobulk_V2",
+    "pseudobulk_legacy",
     "align_centerlines_by_axis",
     "compute_distances_to_axis",
     "shape_to_anndata",

@@ -24,6 +24,9 @@ from .._constants import (
     PADJ_COLUMN,
     # PCT_COLUMN,
     PACKAGE_KEY,
+    PB_RESULT,
+    PB_MATRIX,
+    PB_PARAMS,
 )
 
 
@@ -50,6 +53,7 @@ def filter_genes_query(df: pd.DataFrame, query: str) -> pd.DataFrame:
         raise ValueError(
             f"Invalid filtering query: {query!r}"
         ) from error
+
     
 def filter_de_genes(
     df: pd.DataFrame,
@@ -71,49 +75,41 @@ def filter_de_genes(
     )
     return df.loc[mask].copy()
 
-# sc.set_figure_params(vector_friendly=True, dpi=300, dpi_save=300) 
-# plt.rcParams.update(
-#     {'ps.fonttype':42,
-#     'ps.fonttype': 42, 
-#     'pdf.fonttype': 42, 
-#     'font.size': 10, 
-#     # 'font.family': 'Arial', 
-#     'mathtext.fontset': 'cm', 
-#     # 'mathtext.rm': 'Arial',
-#     'lines.linewidth': .2, 
-#     'xtick.top': False, 
-#     'ytick.right': False}
-# )
+
+def _get_pseudobulk_entry(adata: ad.AnnData, key: str = "pseudobulk") -> dict:
+    """Return adata.uns['sparty'][key] = {'params', 'matrix', 'result'}."""
+    sparty = adata.uns.get(PACKAGE_KEY)
+    if sparty is None:
+        raise KeyError(f"No '{PACKAGE_KEY}' entry found in adata.uns. Run tl.pseudobulk first.")
+
+    if key not in sparty:
+        raise KeyError(
+            f"No pseudobulk results found for key '{key}'. "
+            f"Available keys in adata.uns['{PACKAGE_KEY}']: {list(sparty)}"
+        )
+
+    entry = sparty[key]
+    missing = {PB_RESULT, PB_MATRIX, PB_PARAMS} - set(entry)
+    if missing:
+        raise KeyError(f"adata.uns['{PACKAGE_KEY}']['{key}'] is missing {sorted(missing)}.")
+    return entry
 
 
-def get_de_results(data, key="results", matrix=None) -> pd.DataFrame | tuple:
+def get_de_results(
+    data,
+    key: str = "pseudobulk",
+    matrix: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame]:
     if isinstance(data, ad.AnnData):
-        sparty = data.uns.get(PACKAGE_KEY)
-    
-        if sparty is None:
-            raise KeyError("No 'sparty' entry found in adata.uns. Run tl.pseudobulk first.")
-
-        if key not in sparty:
-            raise KeyError(f"No differential expression results found for key '{key}'.")
-        
-        if matrix is not None:
-            if matrix not in sparty:
-                raise KeyError(
-                    f"Pseudobulk matrix '{matrix}' not found in adata.uns['{PACKAGE_KEY}']."
-                )
-            return (
-                sparty[key].copy(),
-                sparty[matrix].copy(),
-            )
-
-        return sparty[key].copy()
+        entry = _get_pseudobulk_entry(data, key)
+        if matrix:
+            return entry[PB_RESULT].copy(), entry[PB_MATRIX].copy()
+        return entry[PB_RESULT].copy()
 
     if isinstance(data, pd.DataFrame):
-        return data.copy()
+        return data.copy()          # ou standardize_de_results(...) si tu reprends la version DESeq2/edgeR
 
-    raise TypeError(
-        "`data` must be either an AnnData object or a pandas DataFrame."
-    )
+    raise TypeError("`data` must be either an AnnData object or a pandas DataFrame.")
 
 
 def barplotDE(
@@ -130,6 +126,7 @@ def barplotDE(
     baseMean: float = FilterThresholds.baseMean,
     alpha: float = 0.5,
     join_by: str = '..',
+    key: str = 'pseudobulk',
     xticks_rotation: int = 90, 
     figsize: tuple = (8,3),
     save: str | None = None,
@@ -152,7 +149,7 @@ def barplotDE(
     baseMean
         Minimum mean normalized count (default: 10).
     """
-    res_de = get_de_results(data)
+    res_de = get_de_results(data, key=key)
 
     if groups:
         print("Filtrer groups...")
@@ -251,6 +248,8 @@ def stripPlotDE(
     top: int = 5,
     # order: list | None = None,
     join_by: str = '..',
+    key: str = 'pseudobulk',
+    drop_empty: bool = True,
     xticks_rotation: int = 90, 
     title: str = None,
     figsize: tuple = (8,3),
@@ -280,7 +279,7 @@ def stripPlotDE(
     save
         wether or not to save the figure
     """
-    df = get_de_results(data)
+    df = get_de_results(data, key=key)
 
     df["significative"] = gene_filter_mask(
         df,
@@ -322,6 +321,12 @@ def stripPlotDE(
                 f"{len(tmp)} DE gene(s) detected for {cond}. Skipping plot."
             )
         else:
+            if drop_empty:
+                sig_cats = set(tmp[x_key])
+                order = [c for c in order if c in sig_cats]
+                sub_df = sub_df[sub_df[x_key].isin(order)].copy()
+                sub_df[x_key] = pd.Categorical(sub_df[x_key], categories=order, ordered=True)
+
             # Position centrale de chaque catégorie
             x_positions = {cat: i for i, cat in enumerate(order)}
 
@@ -445,6 +450,7 @@ def maplot(
     color_pos: str = "#D62728",
     color_neg: str = "#1F77B4",
     color_null: str = "gray",
+    key: str = 'pseudobulk',
     figsize: tuple = (8,6),
     fig_title: str = "MA plot",
 ) -> None:
@@ -468,7 +474,7 @@ def maplot(
     save
         wether or not to save the figure
     """
-    df = get_de_results(data)
+    df = get_de_results(data, key=key)
 
     df["log2_mean"] = np.log2(df[x])
 
@@ -567,7 +573,7 @@ def _plot_heatmap(
         row_dendrogram_kws=row_dendrogram_kws,
         verbose=0,
         legend_hpad=2,
-        legend_vpad=5,   # default , 25, # 10?? ou même moins si tu veux vraiment coller en haut
+        legend_vpad=5,   # default , 25, # 10?? or even less if we want it to really stick at the top
         cmap=cmap,  
         plot =False,
         plot_legend=False,
@@ -596,9 +602,9 @@ def _resolve_groups_col(groups_col) -> tuple[str | None, str, list]:
     return groups_key, condition, col_to_add
 
 
-def _resolve_params(adata, replicate, groups_col):
-    """Merges the explicit parameters with those stored in adata.uns."""
-    params     = adata.uns["sparty"]["params"]
+def _resolve_params(adata, replicate, groups_col, key="pseudobulk"):
+    """Merges the explicit parameters with those stored in adata.uns['sparty'][key]['params']."""
+    params     = _get_pseudobulk_entry(adata, key)[PB_PARAMS]
     replicate  = replicate  or params["replicate"]
     groups_col = groups_col or params["groups_col"]
 
@@ -755,7 +761,8 @@ def heatmap_DE(
     nb_to_show: int = 50,
     sort_by: list | None = None,
     method: str = 'ward', # average
-    metric: str = 'euclidean', #correlation
+    metric: str = 'euclidean', # correlation
+    key: str = 'pseudobulk',
     figsize: tuple = (20, 10),
     row_height: float = 0.3,
     min_figheight: float = 4.0,
@@ -767,12 +774,10 @@ def heatmap_DE(
     Plot a heatmap and/or volcano plot of differentially expressed genes
     for each cell type present in adata.uns["sparty"].
     """
-    df, mtx = get_de_results(adata, matrix = 'matrix')
-    # df = adata.uns['sparty']['results'].copy()
-    # mtx = adata.uns["sparty"]["matrix"].copy()
-
+    df, mtx = get_de_results(adata, key=key, matrix = True)
+    
     replicate, groups_key, condition, col_to_add = _resolve_params(
-        adata, replicate, groups_col
+        adata, replicate, groups_col, key=key
     )
 
     if colors is None:
@@ -807,6 +812,7 @@ def heatmap_DE(
             continue
 
         single_gene = len(genes_sig) == 1
+        
         if single_gene:
             warnings.warn(
                 f"{cell}: only 1 gene DE found ({genes_sig[0]!r}). "
@@ -926,55 +932,6 @@ def heatmap_DE(
 
 
 
-
-# def extract_sample(name, samples):
-#     for s in samples:
-#         if name.startswith(s):
-#             return s
-#     return None  # si rien ne matche
-
-# def extract_sample(name: str, samples: list[str]) -> str | None:
-#     """Returns the first prefix of `samples` that matches `name`."""
-#     return next((s for s in samples if name.startswith(s)), None)
-    
-
-# def filter_genes(df: pd.DataFrame, thres: dict) -> pd.DataFrame:
-#     """Filters genes based on the padj, log2FoldChange, baseMean, and pct thresholds."""
-#     masks = [
-#         df["padj"] <= thres["padj"],
-#         df["log2FoldChange"].abs() >= thres["log2FoldChange"],
-#         df["baseMean"] >= thres["baseMean"],
-#         (df["pct_1"] >= thres["pct"]) | (df["pct_2"] >= thres["pct"]),
-#     ]
-#     return df[np.logical_and.reduce(masks)]
-
-
-# def filter_genes(
-#     df: pd.DataFrame, 
-#     padj: float = FilterThresholds.padj,
-#     logfc: float = FilterThresholds.logfc,
-#     pct: float = FilterThresholds.pct,
-#     base_mean: float = FilterThresholds.base_mean,
-# ) -> pd.DataFrame:
-    
-#     padj_mask = df[PADJ_COLUMN] <= padj
-#     lfc_mask = np.abs(df[LOGFC_COLUMN]) >= logfc
-#     base_mask = df[BASE_MEAN_COLUMN] >= base_mean
-#     pct_mask = (df["pct_1"] >= pct) | (df["pct_2"] >= pct)
-
-#     mask = padj_mask & lfc_mask & base_mask & pct_mask
-#     return df[mask].copy()
-    # return df.loc[mask, "gene"].unique() ==> RETURN ONLY gene NAME !!!
-
-# def filter_genes(df: pd.DataFrame, thresholds: dict) -> pd.DataFrame:
-#     padj_mask = df[PADJ_COLUMN] <= thres["padj"]
-#     lfc_mask = np.abs(df[LOGFC_COLUMN]) >= thres["log2FoldChange"]
-#     base_mask = df[BASE_MEAN_COLUMN] >= thres["baseMean"]
-#     pct_mask = (df["pct_1"] >= thres["pct"]) | (df["pct_2"] >= thres["pct"])
-
-#     mask = padj_mask & lfc_mask & base_mask & pct_mask
-#     return df[mask]
-    # return df.loc[mask, "gene"].unique() ==> RETURN ONLY gene NAME !!!
 
 
 

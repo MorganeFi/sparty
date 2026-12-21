@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal, get_args
+import pandas as pd
+
 import re
 
 @dataclass(frozen=True)
@@ -11,10 +13,11 @@ class XeniumKeys:
     UNASSIGNED_CELL_ID = "UNASSIGNED"
     QV_KEY = "qv"
     IS_GENE = "is_gene"
-
+    X,Y,Z = "x", "y", "z"
+    
     @staticmethod
-    def is_unassigned(cell_id_series):
-        return cell_id_series.eq(XeniumKeys.UNASSIGNED_CELL_ID)
+    def is_unassigned(cell_ids):
+        return cell_ids.eq(XeniumKeys.UNASSIGNED_CELL_ID)
     
 @dataclass(frozen=True)
 class MerscopeKeys:
@@ -23,25 +26,38 @@ class MerscopeKeys:
     CELL_ID = "cell_id"
     NUCLEUS_ID = "overlaps_nucleus"
     UNASSIGNED_CELL_ID = -1
+    X,Y,Z = "x", "y", "z"
 
     @staticmethod
-    def is_unassigned(cell_id_series):
-        return cell_id_series.eq(MerscopeKeys.UNASSIGNED_CELL_ID) 
-    
-@dataclass(frozen=True) 
+    def is_unassigned(cell_ids):
+        return cell_ids.eq(MerscopeKeys.UNASSIGNED_CELL_ID)
+
+@dataclass(frozen=True)
 class CosmxKeys:
     FEATURE_KEY = "target"
-    TRANSCRIPT_KEY = "1_points" # NUMBER FOR EACH IMAGE from 1 to 30 depends on the dataset 
-    CELL_ID = "cell_ID"
+    # TRANSCRIPT_KEY = "1_points" # NUMBER FOR EACH IMAGE from 1 to 30 depends on the dataset 
+    TRANSCRIPT_KEY = "transcripts" # merged element; spatialdata_io.cosmx gives one "<fov>_points" per FOV
+    FOV_POINTS_PATTERN = r"^(\d+)_points$" # 1 "<fov>_points" per FOV
+    FOV_KEY = "fov"
+    CELL_ID = "cell_ID"            # unique within a FOV only
+    CELL_KEY = "cell_key"          # "<cell_ID>_<fov>", unique, = table obs_names
     NUCLEUS_ID = "overlaps_nucleus"
     UNASSIGNED_CELL_ID = 0
-    # CELL_COMP = "CellComp"
+    UNASSIGNED_CELL_KEY = "UNASSIGNED"
+    IS_UNASSIGNED = "is_unassigned"  # flat files loaded by hand
+    CELL_COMP = "CellComp"           # ['Membrane', '0', 'Nuclear', 'Cytoplasm']
+    NUCLEAR_COMP = "Nuclear"
+    X,Y,Z = "x", "y", "z_raw"
     # OUTSIDE_COMP = "0" # # ['Membrane', '0', 'Nuclear', 'Cytoplasm'] ==> "CellComp"
 
     @staticmethod
-    def is_unassigned(cell_id_series):
-        return cell_id_series.eq(CosmxKeys.UNASSIGNED_CELL_ID)
-
+    def is_unassigned(cell_ids):
+        """Robust to int, str or categorical `cell_ID` (0 or "0"); NaN = unassigned."""
+        is_na = cell_ids.isna()
+        if isinstance(cell_ids.dtype, pd.CategoricalDtype) or not pd.api.types.is_numeric_dtype(cell_ids.dtype):
+            return cell_ids.astype(str).eq(str(CosmxKeys.UNASSIGNED_CELL_ID)) | is_na
+        return cell_ids.eq(CosmxKeys.UNASSIGNED_CELL_ID) | is_na
+    
 
 PACKAGE_KEY = "sparty"  
 SUPPORTED_TECHNOLOGIES = ("xenium", "merscope", "cosmx")
@@ -71,7 +87,7 @@ PADJ_COLUMN = "padj"
 BASE_MEAN_COLUMN = "baseMean"
 PCT_COLUMN = "pct"
 LOGFC_COLUMN = "log2FoldChange"
-
+PB_RESULT, PB_MATRIX, PB_PARAMS = "result", "matrix", "params"
 
 ## Compartments
 Compartment = Literal["cell", "outside", "all"]
