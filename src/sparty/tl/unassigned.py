@@ -37,6 +37,7 @@ def min_max_round(
     ymin= data["y"].min()
     xmax= data["x"].max()
     ymax= data["y"].max()
+    ymax= data["y"].max()
 
     return (
         round(xmin, ndigits) - precision,

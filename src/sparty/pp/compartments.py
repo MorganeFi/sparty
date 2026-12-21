@@ -408,6 +408,7 @@ def compute_stat_in_cells(
 
 
 def compute_unassigned_transcripts_stats(
+    # sdatas: SpatialData | dict[str, SpatialData], 
     sdatas: dict[str, SpatialData],
     qv: float = 20,
     technology: str = "xenium",
@@ -443,23 +444,23 @@ def compute_unassigned_transcripts_stats(
     """
     technology = _assert_technology_supported(technology=technology)
     _assert_dict_of_spatialdata(sdatas, "sdatas")
-
+    # _assert_dict_of_spatialdata(sdatas)
     keys = TECHNO_REGISTRY[technology]["keys"]
+    transcripts_fn = TECHNO_REGISTRY[technology]["transcripts_fn"]
     filter_fn = TECHNO_REGISTRY[technology]["filter_fn"]
 
     records = []
 
     for sample, sdata in sdatas.items():
-        _assert_element_in_sdata(sdata, transcript_key)
-        df_transcripts = sdata[transcript_key]
+        df_transcripts = transcripts_fn(sdata, transcript_key)
+        # _assert_element_in_sdata(sdata, transcript_key)
+        # df_transcripts = sdata[transcript_key]
 
         # pool of high-quality gene transcripts, regardless of cell assignment
         mol_hq = filter_fn(
             df_transcripts,
             qv=qv,
-            compartment="all",
-            # only_in_cell=False,
-            # only_outside=False,
+            compartment="all", # replace only_in_cell=False, only_outside=False,
             gene_exclude_pattern=gene_exclude_pattern,
         )
         

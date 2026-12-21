@@ -55,19 +55,23 @@ def _to_affine_shapely(M):
 
 
 def _transform_coords(ddf, M):
-    """Matrix transformation for a Dask partition"""
+    """Matrix transformation for a Dask partition (returns a new partition)."""
     coords = np.vstack([ddf['x'], ddf['y'], np.ones(len(ddf))])
     transformed = M @ coords
-    ddf['x'] = transformed[0]
-    ddf['y'] = transformed[1]
-    return ddf
+    # Old version: wrote into the partition received, i.e. modified the points of
+    # sdata in place when they are in memory (persisted / from_pandas).
+    # ddf['x'] = transformed[0]
+    # ddf['y'] = transformed[1]
+    # return ddf
+    return ddf.assign(x=transformed[0], y=transformed[1])
 
 
 def apply_affine_dask(transcripts, transfo):
     M = transfo.to_affine_matrix(
         input_axes=("x", "y"), 
         output_axes=("x", "y"))
-     # NO .T transpose else we get issue !! .T # .T transpose or not ???
+    # M (3x3) acts on column vectors [x, y, 1]: M @ coords, no transpose
+    # NO .T transpose else we get issue !! .T # .T transpose or not ???
     return transcripts.map_partitions(_transform_coords, M)
 
 

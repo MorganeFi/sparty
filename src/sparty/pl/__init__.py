@@ -1,10 +1,13 @@
 from .basic import (
     get_palette,
-    legend_without_duplicate_labels,
+    # legend_without_duplicate_labels,
     plot_multi_sdata,
     plot_per_groups,
     plot_sdata,
     plot_shape_along_axis,
+)
+
+from .proportions import (
     scis_prop,
 )
 
@@ -47,9 +50,17 @@ from .expression import (
     gene_heatmaps,
 )
 
-from ._centerline import (
-    centerlines_orientation,
+from .shape_map import (
+    shape_map,
 )
+
+from .spatial_trends import (
+    kde_by_groups,
+    boxplot_by_groups,
+)
+# from ._centerline import (
+#     # centerlines_orientation,
+# )
 
 
 __all__ = [
@@ -60,7 +71,7 @@ __all__ = [
     "plot_per_groups",
     "plot_sdata",
     "plot_multi_sdata",
-    "legend_without_duplicate_labels",
+    # "legend_without_duplicate_labels",
     # "plot_pseudobulk",
     "stripPlotDE",
     "barplotDE",
@@ -78,7 +89,10 @@ __all__ = [
     "density",
     "gene_heatmaps",
     "plot_cells_dict",
-    "centerlines_orientation",
+    # "centerlines_orientation",
     "check_centerlines_orientation",
     "spatial_distance",
+    "shape_map",
+    "kde_by_groups",
+    "boxplot_by_groups",
 ]

@@ -1,4 +1,3 @@
-# from __future__ import annotations
 from typing import Any, Iterable, Sequence
 import numpy as np
 import pandas as pd
@@ -63,15 +62,16 @@ def check_type(
 # SpatialData / AnnData structure
 # ---------------------------------------------------------------------------
 
+def _assert_spatialdata(sdata: Any, param_name: str = "sdata") -> None:
+    """Check that `sdata` is indeed a SpatialData object."""
+    check_type(sdata, SpatialData, param_name)
+
+
 def _assert_dict_of_spatialdata(sdatas: dict, param_name: str = "sdatas") -> None:
     check_type(sdatas, dict, param_name)
     for k, v in sdatas.items():
         check_type(k, str, f"{param_name} key")
         _assert_spatialdata(v, f"{param_name}['{k}']")
-
-def _assert_spatialdata(sdata: Any, param_name: str = "sdata") -> None:
-    """Check that `sdata` is indeed a SpatialData object."""
-    check_type(sdata, SpatialData, param_name)
 
 
 def _assert_table_in_sdata(sdata: SpatialData, table_key: str) -> AnnData:
@@ -99,6 +99,7 @@ def _assert_table_in_sdata(sdata: SpatialData, table_key: str) -> AnnData:
 #             f"Element `{element_key}` not found in `sdata`. "
 #             f"Available elements: {available}."
 #         )
+
 def _assert_element_in_sdata(container, element_key: str) -> None:
     """Check that `element_key` exists in a SpatialData element container
     (e.g. `sdata.points`, `sdata.shapes`, `sdata.images`, `sdata.labels`).

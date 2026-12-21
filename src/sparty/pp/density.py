@@ -7,7 +7,7 @@ from spatialdata.transformations import get_transformation
 # import dask.dataframe as dd
 from .._constants import XeniumKeys, MerscopeKeys, CosmxKeys, Compartment
 
-from ..pp.transformations import compute_bounds_gpd
+from .._transformations import compute_bounds_gpd
 from ..pp.transcripts import subset_transcripts
 
 
@@ -105,9 +105,7 @@ def density_count_genes(
         # feature_key=feature_key,
         transcript_key= transcript_key,
         technology=technology,
-        compartment=compartment,
-        # only_in_cell=only_in_cell,
-        # only_outside=only_outside,
+        compartment=compartment, # replace : only_in_cell=only_in_cell, only_outside=only_outside,
         scale=scale,
         return_gpd = return_gpd,
         )   

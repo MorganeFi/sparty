@@ -183,7 +183,7 @@ def shape_to_anndata(
         gene_exclude_pattern=gene_exclude_pattern,
         transform=transform,
         scale=scale,
-        copy=True,
+        # copy=True,
         return_gpd=False,
         bounds=tuple(shapes.total_bounds),
         columns=["x", "y", feature_key],
@@ -435,7 +435,7 @@ def shape_to_anndata_OLD(
         gene_exclude_pattern = gene_exclude_pattern,
         transform = True,
         scale = False,
-        copy = True,
+        # copy = True,
         return_gpd = True,
     )
 

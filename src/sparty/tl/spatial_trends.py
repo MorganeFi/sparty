@@ -10,10 +10,29 @@ from multiprocessing import Pool, cpu_count
 from tqdm import tqdm
  
 from ..pp.transcripts import subset_transcripts
-from ..pp.transformations import compute_bounds_gpd
+from .._transformations import compute_bounds_gpd
 from .._constants import Compartment 
 
- 
+from shapely.ops import substring
+
+
+def _split_boundary_by_centerline(polygon, centerline):
+    """Coupe l'anneau extérieur du polygone en deux arcs aux extrémités de la centerline."""
+    ring = shapely.LineString(polygon.exterior.coords)
+    L = ring.length
+    p_start = shapely.Point(centerline.coords[0])
+    p_end = shapely.Point(centerline.coords[-1])
+    a, b = sorted([ring.project(p_start), ring.project(p_end)])
+
+    arc1 = substring(ring, a, b)
+    # l'autre arc fait le tour par le point de départ de l'anneau
+    arc2 = shapely.LineString(np.vstack([
+        shapely.get_coordinates(substring(ring, b, L)),
+        shapely.get_coordinates(substring(ring, 0, a)),
+    ]))
+    return arc1, arc2
+
+
 def _prepare_geodataframe(
     data,
     key,
@@ -246,7 +265,7 @@ def compute_distances_to_axis(
     scale: bool = False,
     nb_interval: int = 10,
     bin_size: float | None = None,
-    norm_scope: str = "global",       # NEW: "global" | "local"
+    norm_scope: str = "global",       # NEW: "global" | "local" | thickness None
     quantile_clip: tuple = (0.01, 0.99),  # NEW: percentiles pour robustesse aux outliers
     round_val: int = 3,
     n_jobs: int = 1,
@@ -326,8 +345,8 @@ def compute_distances_to_axis(
     """
     if mode not in ("along", "across", "both"):
         raise ValueError("mode must be 'along', 'across' or 'both'")
-    if norm_scope not in ("global", "local", None):
-        raise ValueError("norm_scope must be 'global' or 'local'")
+    if norm_scope not in ("global", "local", "thickness", None):
+        raise ValueError("norm_scope must be 'global', 'local' or 'thickness'")
     if norm_scope == "local" and mode != "both":
         raise ValueError("norm_scope='local' requires mode='both' (needs cat_along).")
 
@@ -401,6 +420,25 @@ def compute_distances_to_axis(
             )
         elif norm_scope == "global":
             gdf["dst_across_norm"] = _norm(shifted).round(round_val)
+
+        elif norm_scope == "thickness":
+            arc_a, arc_b = _split_boundary_by_centerline(polygon, centerline)
+            pts_arr = np.asarray(dist_geom)
+            d_a = _chunked_map(_centroid_chunk_worker, [pts_arr], chunk_size, n_jobs,
+                               show_progress, "thickness A", centroid=arc_a)
+            d_b = _chunked_map(_centroid_chunk_worker, [pts_arr], chunk_size, n_jobs,
+                               show_progress, "thickness B", centroid=arc_b)
+
+            # convention existante : signed > 0 = côté du centroid = intérieur (-> 1)
+            inner_side = signed > 0
+            a_is_inner = np.median(d_a[inner_side]) < np.median(d_b[inner_side])
+            d_in, d_out = (d_a, d_b) if a_is_inner else (d_b, d_a)
+
+            denom = d_in + d_out
+            norm = np.divide(d_out, denom, out=np.full_like(denom, 0.5), where=denom > 0)
+            gdf["dst_across_norm"] = np.round(norm, round_val)
+            gdf["thickness_local"] = denom  # optionnel : épaisseur locale approx.
+            new_cols.append("thickness_local")
         else:
             gdf["dst_across_norm"] = (shifted / shifted.max()).round(round_val)
 

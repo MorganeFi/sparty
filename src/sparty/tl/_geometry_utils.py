@@ -1,13 +1,3 @@
-"""Generic geometry helpers used across Sparty's spatial-niche reconstruction
-tools (alpha-shape smoothing/bridging, point-cloud sampling, local scale
-estimation).
-
-These functions are intentionally decoupled from AnnData/SpatialData objects
-where possible, so they can be unit-tested and reused independently.
-"""
-
-from __future__ import annotations
-
 import numpy as np
 import shapely
 from anndata import AnnData
