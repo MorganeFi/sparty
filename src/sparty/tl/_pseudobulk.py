@@ -5,10 +5,24 @@ import numpy as np
 import pandas as pd
 from pydeseq2.dds import DeseqDataSet
 from pydeseq2.ds import DeseqStats
+from formulaic import model_matrix
+import warnings
 
 from tqdm import tqdm
 
 from .._validation import _assert_key_in_obs, _resolve_groups
+from .._constants import (
+    BASE_MEAN_COLUMN,
+    LOGFC_COLUMN,
+    PADJ_COLUMN,
+    # PCT_COLUMN,
+    PACKAGE_KEY,
+    PB_RESULT,
+    PB_MATRIX,
+    PB_PARAMS,
+)
+
+
 
 
 def _resolve_pairwise_comparisons(
@@ -190,6 +204,26 @@ def _is_comparable(
     return sub.n_vars > 0 and sub.obs[replicate].nunique() >= min_replicates
 
 
+def _is_full_rank(sub: ad.AnnData, design: str, label: str) -> bool:
+    """Check that the design matrix is estimable on this subset.
+
+    A rank-deficient design means a term is confounded with others, e.g. a
+    donor-level covariate (age, sex...) in a paired design `~donor + ...`,
+    or a covariate perfectly aligned with the condition in this cell type.
+    """
+    dmat = model_matrix(design, sub.obs)
+    rank = np.linalg.matrix_rank(np.asarray(dmat, dtype=float))
+    if rank < dmat.shape[1]:
+        warnings.warn(
+            f"{label}: design {design!r} is not full rank ({rank} < {dmat.shape[1]} "
+            f"columns), skipping. A term is confounded with others (e.g. a "
+            f"donor-level covariate in a paired design). "
+            f"Columns: {list(dmat.columns)}",
+            stacklevel=3,
+        )
+        return False
+    return True
+
 
 def _run_deseq2(
     sub: ad.AnnData,
@@ -229,26 +263,20 @@ def _run_edgepython(
     """Run edgeR (via edgePython, https://github.com/pachterlab/edgePython) on a
     prepared, filtered subset and return the raw results_df.
 
-    Mirrors `_run_deseq2`'s contract (same inputs, gene-indexed results_df
-    output) so the two engines are interchangeable in `pseudobulk()`. Pure
-    w.r.t. the caller's state: only reads `sub`.
-
     Pipeline: build a DGEList -> TMM normalization -> dispersion estimation
     -> quasi-likelihood GLM fit -> QL F-test on the `test` vs `ref`
     coefficient -> extract all genes' results, re-indexed by gene and with
     columns renamed to match DESeq2's naming (`log2FoldChange`, `pvalue`,
     `padj`) so downstream code doesn't need to branch on which engine ran.
 
-    Requires the optional `edgepython` and `patsy` dependencies
-    (`pip install "edgepython[formula]"`).
+    Requires the optional `edgepython` dependencies (`pip install "edgepython"`).
     """
     try:
         import edgepython as ep
-        import patsy
     except ImportError as e:
         raise ImportError(
-            "`_run_edgepython` requires the optional `edgepython` and `patsy` "
-            "dependencies. Install with `pip install \"edgepython[formula]\"`."
+            "`_run_edgepython` requires the optional `edgepython` dependencies. "
+            "Install with `pip install \"edgepython\"`."
         ) from e
 
     # edgePython expects a genes x samples count matrix; `sub` is samples x genes.
@@ -258,24 +286,30 @@ def _run_edgepython(
     y = ep.make_dgelist(counts=counts, group=group)
     y = ep.calc_norm_factors(y)
 
-    # Force `ref` as the reference level so the resulting coefficient reads
-    # as test-vs-ref, matching DESeq2's `contrast=[condition, test, ref]`.
-    design_formula = design.replace(
-        condition, f'C({condition}, Treatment(reference="{ref}"))'
-    )
-    dmatrix = patsy.dmatrix(design_formula, sub.obs, return_type="dataframe")
+    # DESeq2-like baseMean: mean of normalized counts across samples.
+    # TMM effective library sizes are rescaled to a geometric mean of 1,
+    # like DESeq2 size factors, so both tools share the same scale.
+    eff_lib = ep.get_norm_lib_sizes(y)                     # lib.size * norm.factors
+    size_factors = eff_lib / np.exp(np.mean(np.log(eff_lib)))
+    base_mean = (counts / size_factors).mean(axis=1)
 
-    coef_name = f'C({condition}, Treatment(reference="{ref}"))[T.{test}]'
+    # Force `ref` as the reference level so the resulting coefficient reads as test vs ref (DESeq2-like contrast)
+    sub.obs[condition] = pd.Categorical(sub.obs[condition], categories=[ref, test])
+    dmatrix = model_matrix(design, sub.obs)
+    coef_name = f"{condition}[T.{test}]"
+
     if coef_name not in dmatrix.columns:
         raise ValueError(
             f"Could not find coefficient `{coef_name}` in the design matrix "
             f"columns: {dmatrix.columns.tolist()}. Check that `design` "
             f"includes `{condition}` exactly as written."
         )
-    coef_idx = list(dmatrix.columns).index(coef_name)
 
-    y = ep.estimate_disp(y, design=dmatrix.to_numpy())
-    fit = ep.glm_ql_fit(y, dmatrix.to_numpy())
+    coef_idx = list(dmatrix.columns).index(coef_name) 
+    design_mat = np.asarray(dmatrix, dtype=float)
+
+    y = ep.estimate_disp(y, design=design_mat)
+    fit = ep.glm_ql_fit(y, design_mat)
     res = ep.glm_ql_ftest(fit, coef=coef_idx)
 
     # sort_by="none" keeps the original gene order, needed to remap the
@@ -284,9 +318,9 @@ def _run_edgepython(
     results_df = top["table"]
     results_df.index = sub.var_names[results_df.index]
     results_df = results_df.rename(
-        columns={"logFC": "log2FoldChange", "PValue": "pvalue", "FDR": "padj"}
+        columns={"logFC": LOGFC_COLUMN, "PValue": "pvalue", "FDR": PADJ_COLUMN}
     )
-
+    results_df.insert(0, BASE_MEAN_COLUMN, base_mean)   # same position as in DESeq2 output
     return results_df
 
 
@@ -427,12 +461,13 @@ def pseudobulk(
         Also stored in `adata.uns['sparty'][key_added]['result']`, alongside the
         `params` and `matrix` used to compute it.
     """
-    if "sparty" in adata.uns and key_added in adata.uns["sparty"] and not force:
+    if PACKAGE_KEY in adata.uns and key_added in adata.uns[PACKAGE_KEY] and not force:
         print(
             f"`adata.uns['sparty']['{key_added}']` already exists, skipping "
             f"computation. Use `force=True` to recompute and overwrite."
         )
-        return adata.uns["sparty"][key_added]["result"]
+        return adata.uns[PACKAGE_KEY][key_added][PB_RESULT]
+    
     if tool not in ['deseq2', 'edgepython']:
         raise ValueError(f"`tool` must be one of {['deseq2', 'edgepython']}, got {tool!r}.")
     groups = _resolve_groups(adata, groups_key, groups)
@@ -467,6 +502,9 @@ def pseudobulk(
                 min_count_gene, min_total_count_gene, min_replicates):
                 continue
 
+            if not _is_full_rank(sub, design, label=f"{ct} ({test} vs {ref})"):
+                continue
+
             if tool == "deseq2":
                 results_df = _run_deseq2(sub, design, condition, test, ref, shrink_LFC, quiet)
             elif tool == "edgepython":
@@ -480,9 +518,9 @@ def pseudobulk(
  
     df_total = pd.concat(results_list, ignore_index=True) if results_list else pd.DataFrame()
  
-    adata.uns.setdefault("sparty", {})
-    adata.uns["sparty"][key_added] = {
-        "params": {
+    adata.uns.setdefault(PACKAGE_KEY, {})
+    adata.uns[PACKAGE_KEY][key_added] = {
+        PB_PARAMS: {
             "replicate": replicate,
             "groups_col": [groups_key, condition],
             "design": design,
@@ -499,8 +537,8 @@ def pseudobulk(
             "continuous_vars": continuous_vars,
             "shrink_LFC": shrink_LFC,
         },
-        "matrix": matrix,
-        "result": df_total,
+        PB_MATRIX: matrix,
+        PB_RESULT: df_total,
     }
     return df_total
 
